@@ -1,3 +1,5 @@
+/* Modifications Copyright (c) 2026, Shanghai Iluvatar CoreX Semiconductor Co., Ltd. */
+/* This file has been modified from its original version. */
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
@@ -68,7 +70,7 @@ void CudaGraphManager::CaptureEnd(CudaGraphAnnotation_t cuda_graph_annotation_id
   }
 
   cudaGraphExec_t graph_exec = nullptr;
-  cudaError_t instantiate_err = cudaGraphInstantiate(&graph_exec, graph, 0);
+  cudaError_t instantiate_err = cudaGraphInstantiate(&graph_exec, graph, nullptr, nullptr, 0);
   // Always destroy the graph definition, even if instantiate failed.
   cudaError_t destroy_err = cudaGraphDestroy(graph);
 

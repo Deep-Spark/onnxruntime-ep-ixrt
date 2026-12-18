@@ -1,3 +1,5 @@
+/* Modifications Copyright (c) 2026, Shanghai Iluvatar CoreX Semiconductor Co., Ltd. */
+/* This file has been modified from its original version. */
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
@@ -21,12 +23,6 @@ struct TensorrtExecutionProviderInfo {
   bool bf16_enable{false};
   std::string int8_calibration_table_name{""};
   bool int8_use_native_calibration_table{false};
-  bool dla_enable{false};
-  int dla_core{0};
-  size_t dla_mem_pool_limit{4ULL << 30};  // DLA global / local DRAM pool limit in bytes. Default 4 GiB.
-  bool dla_gpu_fallback_enable{false};
-  bool dla_enable_uint8_asymmetric_quantization{false};
-  bool dla_adjust_for_dla{false};
   bool dump_subgraphs{false};
   bool engine_cache_enable{false};
   std::string engine_cache_path{""};
@@ -46,7 +42,6 @@ struct TensorrtExecutionProviderInfo {
   bool force_timing_cache{false};
   bool detailed_build_log{false};
   bool build_heuristics_enable{false};
-  bool sparsity_enable{false};
   int builder_optimization_level{3};
   int auxiliary_streams{-1};
   std::string tactic_sources{""};

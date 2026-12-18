@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Modifications Copyright (c) 2026, Shanghai Iluvatar CoreX Semiconductor Co., Ltd.
+# This file has been modified from its original version.
 # Copyright (c) Microsoft Corporation. All rights reserved.
 # Licensed under the MIT License.
 
@@ -21,7 +23,7 @@ from onnx import TensorProto, helper
 def generate_model(model_name):
     nodes = [
         helper.make_node(
-            "DisentangledAttention_TRT",
+            "DisentangledAttention_IxRT",
             ["input1", "input2", "input3"],
             ["output"],
             "DisentangledAttention_TRT",

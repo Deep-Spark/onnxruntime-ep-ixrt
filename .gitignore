@@ -4,3 +4,8 @@ build
 out
 __pycache__
 CMakeSettings.json
+
+/tests/testdata/trt_plugin_custom_op_test.onnx
+
+/third_party/.onnxruntime-cpu.*/
+/third_party/onnxruntime-cpu/

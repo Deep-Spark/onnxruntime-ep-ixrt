@@ -1,10 +1,11 @@
+/* Modifications Copyright (c) 2026, Shanghai Iluvatar CoreX Semiconductor Co., Ltd. */
+/* This file has been modified from its original version. */
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 #include <cuda_runtime.h>  //#incldue "core/providers/cuda/cuda_pch.h"
 
 #include "tensorrt_execution_provider_info.h"
-#include "nv_includes.h"  // for NV_TENSORRT_MAJOR/MINOR used in version-availability checks below
 #include "utils/provider_options_utils.h"
 #include "utils/cuda/cuda_common.h"
 #include "utils/ep_utils.h"
@@ -22,12 +23,6 @@ constexpr const char* kInt8Enable = "trt_int8_enable";
 constexpr const char* kBf16Enable = "trt_bf16_enable";
 constexpr const char* kInt8CalibTable = "trt_int8_calibration_table_name";
 constexpr const char* kInt8UseNativeCalibTable = "trt_int8_use_native_calibration_table";
-constexpr const char* kDLAEnable = "trt_dla_enable";
-constexpr const char* kDLACore = "trt_dla_core";
-constexpr const char* kDLAMemPoolLimit = "trt_dla_mem_pool_limit";
-constexpr const char* kDLAGpuFallbackEnable = "trt_dla_gpu_fallback_enable";
-constexpr const char* kDLAEnableUint8AsymmetricQuantization = "trt_dla_enable_uint8_asymmetric_quantization";
-constexpr const char* kDLAAdjustForDLA = "trt_dla_adjust_for_dla";
 constexpr const char* kDumpSubgraphs = "trt_dump_subgraphs";
 constexpr const char* kEngineCacheEnable = "trt_engine_cache_enable";
 constexpr const char* kEngineCachePath = "trt_engine_cache_path";
@@ -45,7 +40,6 @@ constexpr const char* kTimingCachePath = "trt_timing_cache_path";
 constexpr const char* kForceTimingCacheMatch = "trt_force_timing_cache";
 constexpr const char* kDetailedBuildLog = "trt_detailed_build_log";
 constexpr const char* kBuildHeuristics = "trt_build_heuristics_enable";
-constexpr const char* kSparsityEnable = "trt_sparsity_enable";
 constexpr const char* kBuilderOptimizationLevel = "trt_builder_optimization_level";
 constexpr const char* kAuxiliaryStreams = "trt_auxiliary_streams";
 constexpr const char* kTacticSources = "trt_tactic_sources";
@@ -104,12 +98,6 @@ TensorrtExecutionProviderInfo TensorrtExecutionProviderInfo::FromProviderOptions
           .AddAssignmentToReference(tensorrt::provider_option_names::kBf16Enable, info.bf16_enable)
           .AddAssignmentToReference(tensorrt::provider_option_names::kInt8CalibTable, info.int8_calibration_table_name)
           .AddAssignmentToReference(tensorrt::provider_option_names::kInt8UseNativeCalibTable, info.int8_use_native_calibration_table)
-          .AddAssignmentToReference(tensorrt::provider_option_names::kDLAEnable, info.dla_enable)
-          .AddAssignmentToReference(tensorrt::provider_option_names::kDLACore, info.dla_core)
-          .AddAssignmentToReference(tensorrt::provider_option_names::kDLAMemPoolLimit, info.dla_mem_pool_limit)
-          .AddAssignmentToReference(tensorrt::provider_option_names::kDLAGpuFallbackEnable, info.dla_gpu_fallback_enable)
-          .AddAssignmentToReference(tensorrt::provider_option_names::kDLAEnableUint8AsymmetricQuantization, info.dla_enable_uint8_asymmetric_quantization)
-          .AddAssignmentToReference(tensorrt::provider_option_names::kDLAAdjustForDLA, info.dla_adjust_for_dla)
           .AddAssignmentToReference(tensorrt::provider_option_names::kDumpSubgraphs, info.dump_subgraphs)
           .AddAssignmentToReference(tensorrt::provider_option_names::kEngineCacheEnable, info.engine_cache_enable)
           .AddAssignmentToReference(tensorrt::provider_option_names::kEngineCachePath, info.engine_cache_path)
@@ -126,7 +114,6 @@ TensorrtExecutionProviderInfo TensorrtExecutionProviderInfo::FromProviderOptions
           .AddAssignmentToReference(tensorrt::provider_option_names::kForceTimingCacheMatch, info.force_timing_cache)
           .AddAssignmentToReference(tensorrt::provider_option_names::kDetailedBuildLog, info.detailed_build_log)
           .AddAssignmentToReference(tensorrt::provider_option_names::kBuildHeuristics, info.build_heuristics_enable)
-          .AddAssignmentToReference(tensorrt::provider_option_names::kSparsityEnable, info.sparsity_enable)
           .AddAssignmentToReference(tensorrt::provider_option_names::kBuilderOptimizationLevel, info.builder_optimization_level)
           .AddAssignmentToReference(tensorrt::provider_option_names::kAuxiliaryStreams, info.auxiliary_streams)
           .AddAssignmentToReference(tensorrt::provider_option_names::kTacticSources, info.tactic_sources)
@@ -162,44 +149,6 @@ TensorrtExecutionProviderInfo TensorrtExecutionProviderInfo::FromProviderOptions
             return nullptr;  // EpDevice routing metadata, not a TensorRT builder option.
           })
           .Parse(options));  // add new provider option here.
-
-#if !((NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR >= 11) || NV_TENSORRT_MAJOR > 10)
-  if (info.dla_enable_uint8_asymmetric_quantization) {
-    throw std::runtime_error(
-        "trt_dla_enable_uint8_asymmetric_quantization=true requires TensorRT 10.11 or later");
-  }
-#endif
-#if !((NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR >= 16) || NV_TENSORRT_MAJOR > 10)
-  if (info.dla_adjust_for_dla) {
-    throw std::runtime_error(
-        "trt_dla_adjust_for_dla=true requires TensorRT 10.16 or later");
-  }
-#endif
-
-  if (info.dla_core < 0) throw std::runtime_error("trt_dla_core must be non-negative");
-#if ORT_API_VERSION < 27
-  if (info.dla_enable) throw std::runtime_error("DLA requires a build with ORT API 27 or later");
-#endif
-  if (info.dla_enable && info.cuda_graph_enable) {
-    throw std::runtime_error("trt_cuda_graph_enable is not supported with DLA");
-  }
-#if NV_TENSORRT_MAJOR < 11
-  if (info.dla_enable && !info.fp16_enable && !info.int8_enable) {
-    throw std::runtime_error("DLA requires trt_fp16_enable or trt_int8_enable with TensorRT versions before 11");
-  }
-#endif
-
-  if (!info.dla_enable) {
-    if (info.dla_gpu_fallback_enable) {
-      throw std::runtime_error("trt_dla_gpu_fallback_enable=true requires trt_dla_enable=true");
-    }
-    if (info.dla_enable_uint8_asymmetric_quantization) {
-      throw std::runtime_error("trt_dla_enable_uint8_asymmetric_quantization=true requires trt_dla_enable=true");
-    }
-    if (info.dla_adjust_for_dla) {
-      throw std::runtime_error("trt_dla_adjust_for_dla=true requires trt_dla_enable=true");
-    }
-  }
 
   info.user_compute_stream = user_compute_stream;
   info.has_user_compute_stream = (user_compute_stream != nullptr);

@@ -1,3 +1,5 @@
+/* Modifications Copyright (c) 2026, Shanghai Iluvatar CoreX Semiconductor Co., Ltd. */
+/* This file has been modified from its original version. */
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
@@ -30,7 +32,8 @@ TrtSyncStreamImpl::TrtSyncStreamImpl(TensorrtExecutionProviderFactory& factory, 
   } else {
     CUDA_CALL_THROW(cudaSetDevice(static_cast<int>(device_id)));
     cudaStream_t stream = nullptr;
-    CUDA_CALL_THROW(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    // IxRT can leave engine initialization work pending on the default stream.
+    CUDA_CALL_THROW(cudaStreamCreate(&stream));
     stream_ = stream;
     own_stream_ = true;
   }
@@ -102,7 +105,7 @@ OrtStatus* ORT_API_CALL TrtSyncNotificationImpl::WaitOnDeviceImpl(_In_ OrtSyncNo
                                                                   _In_ OrtSyncStream* stream) noexcept {
   auto& impl = *static_cast<TrtSyncNotificationImpl*>(this_ptr);
   void* handle = impl.ort_api.SyncStream_GetHandle(stream);
-  CUDA_RETURN_IF_ERROR(cudaStreamWaitEvent(static_cast<cudaStream_t>(handle), impl.event_));
+  CUDA_RETURN_IF_ERROR(cudaStreamWaitEvent(static_cast<cudaStream_t>(handle), impl.event_, 0));
 
   return nullptr;
 }

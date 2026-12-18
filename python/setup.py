@@ -3,39 +3,40 @@ import shutil
 from pathlib import Path
 
 from setuptools import setup
+from setuptools.command.bdist_wheel import bdist_wheel
 from setuptools.dist import Distribution
 
-script_dir = Path(__file__).parent
-
-ep_lib_path_str = os.environ.get("TENSORRT_PLUGIN_EP_LIBRARY_PATH")
-assert ep_lib_path_str is not None, "TENSORRT_PLUGIN_EP_LIBRARY_PATH must be set to the EP library path."
-
-ep_lib_path = Path(ep_lib_path_str)
-assert ep_lib_path.is_file(), f"EP library path is not a file: {ep_lib_path}"
-
-dst_libs_dir = script_dir / "onnxruntime_ep_tensorrt"
-
-# copy EP library file to libs dir
-dst_libs_dir.mkdir(exist_ok=True)
-shutil.copyfile(ep_lib_path, dst_libs_dir / ep_lib_path.name)
+script_dir = Path(__file__).resolve().parent
+package = "onnxruntime_ep_tensorrt"
+library_name = "libonnxruntime_ep_tensorrt.so"
+library_dir = script_dir / package
+library_path = Path(os.environ.get(
+    "IXRT_PLUGIN_EP_LIBRARY_PATH", f"/usr/local/corex/lib64/{library_name}"
+))
+if not library_path.is_file():
+    raise SystemExit(f"Build and install the native IxRT EP first: {library_path}")
+shutil.copyfile(library_path, library_dir / library_name)
 
 
 class BinaryDistribution(Distribution):
-    # This ensures wheel is marked as "non-pure" (has binary files)
     def has_ext_modules(self):
         return True
 
 
+class PlatformWheel(bdist_wheel):
+    def get_tag(self):
+        _, _, platform = super().get_tag()
+        # The plugin uses the ORT C ABI and does not link to CPython.
+        return "py3", "none", platform
+
+
 setup(
-    name="onnxruntime-ep-tensorrt",
-    version="0.1.0",
-    packages=["onnxruntime_ep_tensorrt"],
-    include_package_data=True,  # include MANIFEST.in contents
-    package_data={
-        "onnxruntime_ep_tensorrt": ["*.dll", "*.so"],  # include shared libraries
-    },
+    name="onnxruntime-ep-ixrt",
+    packages=[package],
+    package_data={package: [library_name]},
     distclass=BinaryDistribution,
-    description="ONNX Runtime TensorRT Plugin Execution Provider",
-    author="ORT",
+    cmdclass={"bdist_wheel": PlatformWheel},
+    description="ONNX Runtime IxRT plugin execution provider for CoreX",
     python_requires=">=3.8",
+    install_requires=["onnxruntime>=1.25.0"],
 )

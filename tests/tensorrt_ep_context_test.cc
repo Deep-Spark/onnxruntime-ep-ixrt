@@ -1,9 +1,10 @@
+/* Modifications Copyright (c) 2026, Shanghai Iluvatar CoreX Semiconductor Co., Ltd. */
+/* This file has been modified from its original version. */
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
 #include <gtest/gtest.h>
 #include <onnx/onnx_pb.h>
-#include <cuda_runtime_api.h>
 
 #include <array>
 #include <chrono>
@@ -13,7 +14,6 @@
 #include <fstream>
 #include <memory>
 #include <string>
-#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -23,7 +23,7 @@
 
 namespace {
 
-// The same FP16 Conv is supported by GPU and DLA without graph transforms.
+// FP16 convolution runs on the GPU without graph transforms.
 ONNX_NAMESPACE::ModelProto MakeContextTestModel() {
   ONNX_NAMESPACE::ModelProto model;
   model.set_ir_version(8);
@@ -79,16 +79,12 @@ const ONNX_NAMESPACE::AttributeProto* FindAttribute(const ONNX_NAMESPACE::NodePr
   return nullptr;
 }
 
-// Parameters: use DLA, embed_mode. DLA cases skip on older ORT SDKs or absent hardware.
-class TensorrtContextTest : public ::testing::TestWithParam<std::tuple<bool, int>> {
+// Parameter: embed_mode.
+class TensorrtContextTest : public ::testing::TestWithParam<int> {
  protected:
-  bool IsDla() const { return std::get<0>(GetParam()); }
-  int EmbedMode() const { return std::get<1>(GetParam()); }
+  int EmbedMode() const { return GetParam(); }
 
   void SetUp() override {
-#if ORT_API_VERSION < 27
-    if (IsDla()) GTEST_SKIP() << "DLA requires ORT API 27 or later";
-#endif
     const char* library_path = std::getenv("TRT_EP_LIBRARY_PATH");
     if (!library_path || !*library_path) GTEST_SKIP() << "TRT_EP_LIBRARY_PATH is not set";
     Ort::InitApi();
@@ -96,15 +92,15 @@ class TensorrtContextTest : public ::testing::TestWithParam<std::tuple<bool, int
     env_->RegisterExecutionProviderLibrary("TRTPluginEP", std::filesystem::path(library_path).native());
     registered_ = true;
     for (const auto& device : env_->GetEpDevices()) {
-      const auto type = IsDla() ? OrtHardwareDeviceType_NPU : OrtHardwareDeviceType_GPU;
-      const uint32_t vendor = IsDla() ? 0x4144564E : 0x10DE;
+      const auto type = OrtHardwareDeviceType_GPU;
+      const uint32_t vendor = 0x1e3e;
       if (std::strcmp(device.EpName(), "TRTPluginEP") == 0 &&
           device.Device().Type() == type && device.Device().VendorId() == vendor) {
         devices_.push_back(device);
         break;
       }
     }
-    if (devices_.empty()) GTEST_SKIP() << "No TensorRT " << (IsDla() ? "DLA" : "GPU") << " device discovered";
+    if (devices_.empty()) GTEST_SKIP() << "No TensorRT GPU device discovered";
     // Create a unique directory atomically; parallel processes cannot share caches.
     const auto seed = std::chrono::steady_clock::now().time_since_epoch().count();
     for (size_t attempt = 0; ; ++attempt) {
@@ -143,7 +139,7 @@ class TensorrtContextTest : public ::testing::TestWithParam<std::tuple<bool, int
     return options;
   }
 
-  void CheckRun(Ort::Session& session, float input_value, bool check_dla_memory = false) {
+  void CheckRun(Ort::Session& session, float input_value) {
     const std::array<int64_t, 4> shape{1, 4, 8, 8};
     std::vector<Ort::Float16_t> data(256, Ort::Float16_t(input_value));
     auto cpu_memory = Ort::MemoryInfo::CreateCpu(OrtDeviceAllocator, OrtMemTypeDefault);
@@ -155,25 +151,6 @@ class TensorrtContextTest : public ::testing::TestWithParam<std::tuple<bool, int
     ASSERT_EQ(outputs[0].GetTensorTypeAndShapeInfo().GetShape(), (std::vector<int64_t>{1, 8, 6, 6}));
     const auto* result = outputs[0].GetTensorData<Ort::Float16_t>();
     for (size_t i = 0; i < 288; ++i) EXPECT_FLOAT_EQ(result[i].ToFloat(), 36.0f * input_value);
-#if ORT_API_VERSION >= 27
-    if (check_dla_memory && IsDla()) {
-      Ort::IoBinding binding(session);
-      binding.BindInput("x", input);
-      binding.BindOutput("y", devices_.front().GetMemoryInfo(OrtDeviceMemoryType_HOST_ACCESSIBLE));
-      session.Run(Ort::RunOptions{nullptr}, binding);
-      auto bound_outputs = binding.GetOutputValues();
-      ASSERT_EQ(bound_outputs.size(), 1u);
-      EXPECT_EQ(bound_outputs[0].GetTensorMemoryInfo().GetDeviceType(), OrtMemoryInfoDeviceType_NPU);
-      EXPECT_EQ(bound_outputs[0].GetTensorMemoryInfo().GetDeviceMemoryType(), OrtDeviceMemoryType_HOST_ACCESSIBLE);
-      const auto* bound_result = bound_outputs[0].GetTensorData<Ort::Float16_t>();
-      cudaPointerAttributes attributes{};
-      ASSERT_EQ(cudaPointerGetAttributes(&attributes, bound_result), cudaSuccess);
-      EXPECT_EQ(attributes.type, cudaMemoryTypeHost);
-      for (size_t i = 0; i < 288; ++i) EXPECT_FLOAT_EQ(bound_result[i].ToFloat(), 36.0f * input_value);
-    }
-#else
-    (void)check_dla_memory;
-#endif
   }
 
   void GenerateContext() {
@@ -228,14 +205,14 @@ TEST_P(TensorrtContextTest, SaveMoveAndReload) {
   auto options = MakeOptions(false);
   {
     Ort::Session session(*env_, relocated_model.c_str(), options);
-    CheckRun(session, 2.0f, true);
-    CheckRun(session, 1.5f, true);
+    CheckRun(session, 2.0f);
+    CheckRun(session, 1.5f);
   }
   // Memory-loaded external contexts use the supplied context path as their base.
   const auto bytes = ReadModel(relocated_model).SerializeAsString();
   options.AddConfigEntry("ep.context_file_path", relocated_model.string().c_str());
   Ort::Session memory_session(*env_, bytes.data(), bytes.size(), options);
-  CheckRun(memory_session, 2.0f, true);
+  CheckRun(memory_session, 2.0f);
 }
 
 TEST_P(TensorrtContextTest, EmbeddedContextCanUseCachedEngine) {
@@ -265,7 +242,7 @@ TEST_P(TensorrtContextTest, EmbeddedContextCanUseCachedEngine) {
   std::filesystem::remove_all(bundle_dir_ / "engines");
   auto options = MakeOptions(false);
   Ort::Session session(*env_, context_path_.c_str(), options);
-  CheckRun(session, 2.0f, true);
+  CheckRun(session, 2.0f);
 }
 
 TEST_P(TensorrtContextTest, DoesNotClaimForeignContextInMixedGraph) {
@@ -302,12 +279,10 @@ TEST_P(TensorrtContextTest, DoesNotClaimForeignContextInMixedGraph) {
   }
 }
 
-INSTANTIATE_TEST_SUITE_P(GpuAndDla, TensorrtContextTest,
-    ::testing::Values(std::make_tuple(false, 0), std::make_tuple(false, 1),
-                      std::make_tuple(true, 0), std::make_tuple(true, 1)),
+INSTANTIATE_TEST_SUITE_P(Gpu, TensorrtContextTest,
+    ::testing::Values(0, 1),
     [](const ::testing::TestParamInfo<TensorrtContextTest::ParamType>& info) {
-      return std::string(std::get<0>(info.param) ? "Dla" : "Gpu") +
-             (std::get<1>(info.param) ? "Embedded" : "External");
+      return info.param ? "GpuEmbedded" : "GpuExternal";
     });
 
 }  // namespace

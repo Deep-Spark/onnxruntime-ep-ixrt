@@ -1,43 +1,20 @@
-# TensorRT Plugin Execution Provider with Python
+# IxRT 插件 EP Python wheel
 
-## Contents
-- `onnxruntime_ep_tensorrt`: Contains files for the TensorRT plugin EP Python package. `__init__.py` provides helper functions to get the EP library path and the EP name.
-- `setup.py`: Script to generate the Python package wheel.
-- `example_usage`: Contains a script showing example usage of the TensorRT plugin EP Python Package.
+在仓库根目录按照 [构建说明](../README.md#构建) 编译并安装 EP，再打包。
 
-## Build Instructions
-
-### Build the native plugin EP library
-
-Follow instructions [here](../README.md#build-instructions) to build the native library.
-
-### Build the Python package
-
-Set the environment variable `TENSORRT_PLUGIN_EP_LIBRARY_PATH` to the path to the native plugin EP shared library. E.g., `onnxruntime_ep_tensorrt.dll` on Windows or `libonnxruntime_ep_tensorrt.so` on Linux.
-
-Run `setup.py` from this directory.
-
-```
-python setup.py bdist_wheel
+```bash
+cd python
+python -m pip wheel --no-deps --no-build-isolation --wheel-dir dist .
 ```
 
-The wheel will be generated in the `./dist` directory.
+打包需要 setuptools 和 wheel。默认从 `/usr/local/corex/lib64/libonnxruntime_ep_tensorrt.so` 取库。可通过 `IXRT_PLUGIN_EP_LIBRARY_PATH` 指定另一份已安装的 EP 库。
 
-## Run the example usage script
+wheel 包含插件和 Python 加载模块。运行环境需要 CoreX 与 IxRT 运行库，动态链接器应能找到这些库。ONNX Runtime 通过包依赖安装，最低版本为 1.25.0。
 
-Install the Python package wheel built in the previous step.
-
+```bash
+python -m pip install ./dist/onnxruntime_ep_ixrt-*-py3-none-linux_x86_64.whl
+export LD_LIBRARY_PATH=/usr/local/corex/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+python ./example_usage/example_usage.py
 ```
-pip install ./dist/onnxruntime_ep_tensorrt-0.1.0-<version and platform-specific text>.whl
-```
 
-Run the Python example usage script.
-
-```
-cd example_usage
-
-# install other prerequisites
-pip install onnxruntime numpy
-
-python ./example_usage.py
-```
+安装包名为 `onnxruntime-ep-ixrt`，应用继续使用 `import onnxruntime_ep_tensorrt as tensorrt_ep`。用 `get_library_path()` 获取插件路径，用 `get_ep_name()` 获取注册名 `TensorRTPluginExecutionProvider`。

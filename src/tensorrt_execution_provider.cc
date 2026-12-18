@@ -18,7 +18,6 @@
 #include "cuda/unary_elementwise_ops_impl.h"
 #include "utils/ep_utils.h"
 #include "utils/path_string.h"
-#include "windows_dependency_loader.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -52,7 +51,6 @@ void CUDA_RETURN_IF_ERROR(cudaError_t res) {
   if (res != cudaSuccess) abort();
 }
 
-#if NV_TENSORRT_MAJOR >= 10
 void* OutputAllocator::reallocateOutputAsync(char const* /*tensorName*/, void* /*currentMemory*/, uint64_t size,
                                              uint64_t /*alignment*/, cudaStream_t /*stream*/) noexcept {
   // Some memory allocators return nullptr when allocating zero bytes, but TensorRT requires a non-null ptr
@@ -69,25 +67,6 @@ void* OutputAllocator::reallocateOutputAsync(char const* /*tensorName*/, void* /
   // if cudaMalloc fails, returns nullptr.
   return outputPtr;
 }
-#else
-// Only override this method when TensorRT <= 8.6
-void* OutputAllocator::reallocateOutput(char const* /*tensorName*/, void* /*currentMemory*/, uint64_t size,
-                                        uint64_t /*alignment*/) noexcept {
-  // Some memory allocators return nullptr when allocating zero bytes, but TensorRT requires a non-null ptr
-  // even for empty tensors, so allocate a dummy byte.
-  size = std::max(size, static_cast<uint64_t>(1));
-  if (size > allocated_size) {
-    cudaFree(outputPtr);
-    outputPtr = nullptr;
-    allocated_size = 0;
-    if (cudaMalloc(&outputPtr, size) == cudaSuccess) {
-      allocated_size = size;
-    }
-  }
-  // if cudaMalloc fails, returns nullptr.
-  return outputPtr;
-}
-#endif
 
 void OutputAllocator::notifyShape(char const* /*tensorName*/, nvinfer1::Dims const& dims) noexcept {
   output_shapes.clear();
@@ -209,18 +188,12 @@ bool ApplyProfileShapesFromProviderOptions(std::vector<nvinfer1::IOptimizationPr
         input_explicit_shape_ranges[input_name][static_cast<int64_t>(j)][i].push_back(opt_value);
       }
 
-#if (NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR > 10) || NV_TENSORRT_MAJOR > 10
       std::vector<int64_t> shapes_min_64(shapes_min.begin(), shapes_min.end());
       std::vector<int64_t> shapes_max_64(shapes_max.begin(), shapes_max.end());
       std::vector<int64_t> shapes_opt_64(shapes_opt.begin(), shapes_opt.end());
       trt_profile->setShapeValuesV2(input_name.c_str(), nvinfer1::OptProfileSelector::kMIN, &shapes_min_64[0], shape_size);
       trt_profile->setShapeValuesV2(input_name.c_str(), nvinfer1::OptProfileSelector::kMAX, &shapes_max_64[0], shape_size);
       trt_profile->setShapeValuesV2(input_name.c_str(), nvinfer1::OptProfileSelector::kOPT, &shapes_opt_64[0], shape_size);
-#else
-      trt_profile->setShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kMIN, &shapes_min[0], shape_size);
-      trt_profile->setShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kMAX, &shapes_max[0], shape_size);
-      trt_profile->setShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kOPT, &shapes_opt[0], shape_size);
-#endif
     }
     // Execution tensor
     else {
@@ -305,7 +278,6 @@ OrtStatusPtr ApplyProfileShapesFromInputTensorValue(std::vector<nvinfer1::IOptim
       if (input->isShapeTensor()) {
         // shape tensor
         int shape_size = nb_dims == 0 ? 1 : static_cast<int>(tensor_shapes[0]);
-#if (NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR > 10) || NV_TENSORRT_MAJOR > 10
         std::vector<int64_t> shapes_min(shape_size), shapes_opt(shape_size), shapes_max(shape_size);
         for (int j = 0; j < shape_size; j++) {
           shapes_min[j] = *(trt_profiles[0]->getShapeValuesV2(input_name.c_str(), nvinfer1::OptProfileSelector::kMIN));
@@ -315,17 +287,6 @@ OrtStatusPtr ApplyProfileShapesFromInputTensorValue(std::vector<nvinfer1::IOptim
         trt_profile->setShapeValuesV2(input_name.c_str(), nvinfer1::OptProfileSelector::kMIN, &shapes_min[0], shape_size);
         trt_profile->setShapeValuesV2(input_name.c_str(), nvinfer1::OptProfileSelector::kMAX, &shapes_max[0], shape_size);
         trt_profile->setShapeValuesV2(input_name.c_str(), nvinfer1::OptProfileSelector::kOPT, &shapes_opt[0], shape_size);
-#else
-        std::vector<int32_t> shapes_min(shape_size), shapes_opt(shape_size), shapes_max(shape_size);
-        for (int j = 0; j < shape_size; j++) {
-          shapes_min[j] = *(trt_profiles[0]->getShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kMIN));
-          shapes_max[j] = *(trt_profiles[0]->getShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kMAX));
-          shapes_opt[j] = *(trt_profiles[0]->getShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kOPT));
-        }
-        trt_profile->setShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kMIN, &shapes_min[0], shape_size);
-        trt_profile->setShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kMAX, &shapes_max[0], shape_size);
-        trt_profile->setShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kOPT, &shapes_opt[0], shape_size);
-#endif
       } else {
         // execution tensor
         nvinfer1::Dims dims_min, dims_opt, dims_max;
@@ -417,18 +378,12 @@ OrtStatusPtr ApplyProfileShapesFromInputTensorValue(std::vector<nvinfer1::IOptim
         *engine_update = true;
       }
 
-#if (NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR > 10) || NV_TENSORRT_MAJOR > 10
       std::vector<int64_t> shapes_min_64(shapes_min.begin(), shapes_min.end());
       std::vector<int64_t> shapes_max_64(shapes_max.begin(), shapes_max.end());
       std::vector<int64_t> shapes_opt_64(shapes_opt.begin(), shapes_opt.end());
       trt_profile->setShapeValuesV2(input_name.c_str(), nvinfer1::OptProfileSelector::kMIN, &shapes_min_64[0], shape_size);
       trt_profile->setShapeValuesV2(input_name.c_str(), nvinfer1::OptProfileSelector::kMAX, &shapes_max_64[0], shape_size);
       trt_profile->setShapeValuesV2(input_name.c_str(), nvinfer1::OptProfileSelector::kOPT, &shapes_opt_64[0], shape_size);
-#else
-      trt_profile->setShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kMIN, &shapes_min[0], shape_size);
-      trt_profile->setShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kMAX, &shapes_max[0], shape_size);
-      trt_profile->setShapeValues(input_name.c_str(), nvinfer1::OptProfileSelector::kOPT, &shapes_opt[0], shape_size);
-#endif
     } else {  // Execution tensor
       nvinfer1::Dims dims_min(dims), dims_opt(dims), dims_max(dims);
       for (int j = 0, end = nb_dims; j < end; ++j) {
@@ -535,16 +490,6 @@ OrtStatusPtr ApplyProfileShapesFromInputTensorValue(std::vector<nvinfer1::IOptim
     break;                                                                                                                                        \
   }
 
-// Clear an existing cuDLA registration before replacing its tensor address.
-static bool SetTensorAddressDla(nvinfer1::IExecutionContext* ctx, const char* name, void* data) {
-  const void* prev = ctx->getTensorAddress(name);
-  if (prev != data) {
-    if (prev != nullptr && !ctx->setTensorAddress(name, nullptr)) return false;
-    return ctx->setTensorAddress(name, data);
-  }
-  return true;
-}
-
 OrtStatusPtr BindContextInput(Ort::KernelContext& ctx,
                               nvinfer1::ICudaEngine* trt_engine,
                               nvinfer1::IExecutionContext* trt_context,
@@ -554,7 +499,7 @@ OrtStatusPtr BindContextInput(Ort::KernelContext& ctx,
                               std::unordered_map<std::string, std::vector<int64_t>>& shape_tensor_values_int64,
                               std::vector<AllocatorUniquePtr<void>>& scratch_buffers,
                               OrtAllocator* alloc,
-                              cudaStream_t stream, bool dla_enable) {
+                              cudaStream_t stream) {
   try {
     auto input_tensor = ctx.GetInput(input_index);
     auto tensor_info = input_tensor.GetTensorTypeAndShapeInfo();
@@ -648,20 +593,14 @@ OrtStatusPtr BindContextInput(Ort::KernelContext& ctx,
         CASE_GET_INPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8, int8_t)
         CASE_GET_INPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8, uint8_t)
         CASE_GET_INPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32, int32_t)
-#if NV_TENSORRT_MAJOR >= 10
         CASE_GET_INPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, int64_t)
-#else
-        // Cast int64 input to int32 input because TensorRT < 10 doesn't support int64
-        CASE_GET_CAST_INPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, int64_t, int32_t)
-#endif
         // Cast double input to float because TensorRT doesn't support double
         CASE_GET_CAST_INPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE, double, float)
         default: {
           return g_ort_api->CreateStatus(ORT_EP_FAIL, std::string("TensorRT EP input onnx tensor data type: " + std::to_string(tensor_type) + " not supported.").c_str());
         }
       }
-      const bool bound = dla_enable ? SetTensorAddressDla(trt_context, input_name, data)
-                                    : trt_context->setTensorAddress(input_name, data);
+      const bool bound = trt_context->setTensorAddress(input_name, data);
       if (!bound) return Ort::GetApi().CreateStatus(ORT_EP_FAIL, "Failed to bind TensorRT input tensor address");
     }
   } catch (const Ort::Exception& e) {
@@ -681,7 +620,7 @@ OrtStatusPtr BindContextOutput(Ort::KernelContext& ctx,
                                DDSOutputAllocatorMap& dds_output_allocator_map,
                                std::vector<AllocatorUniquePtr<void>>& scratch_buffers,
                                OrtAllocator* alloc,
-                               std::unordered_map<char const*, void*>& buffers, bool dla_enable) {
+                               std::unordered_map<char const*, void*>& buffers) {
   // Get output shape
   nvinfer1::Dims dims = trt_context->getTensorShape(output_name);
   int nb_dims = dims.nbDims;
@@ -723,20 +662,14 @@ OrtStatusPtr BindContextOutput(Ort::KernelContext& ctx,
         CASE_GET_OUTPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8, int8_t)
         CASE_GET_OUTPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8, uint8_t)
         CASE_GET_OUTPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32, int32_t)
-#if NV_TENSORRT_MAJOR >= 10
         CASE_GET_OUTPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, int64_t)
-#else
-        // Allocate int32 CUDA memory for int64 output type because TensorRT < 10 doesn't support int64
-        CASE_GET_CAST_OUTPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, int64_t, int32_t)
-#endif
         // Allocate float CUDA memory for double output type because TensorRT doesn't support double
         CASE_GET_CAST_OUTPUT_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE, double, float)
         default: {
           return g_ort_api->CreateStatus(ORT_EP_FAIL, std::string("TensorRT EP output tensor data type: " + std::to_string(output_type) + " not supported.").c_str());
         }
       }
-      const bool bound = dla_enable ? SetTensorAddressDla(trt_context, output_name, buffers[output_name])
-                                    : trt_context->setTensorAddress(output_name, buffers[output_name]);
+      const bool bound = trt_context->setTensorAddress(output_name, buffers[output_name]);
       if (!bound) return Ort::GetApi().CreateStatus(ORT_EP_FAIL, "Failed to bind TensorRT output tensor address");
     } catch (const Ort::Exception& e) {
       return g_ort_api->CreateStatus(ORT_EP_FAIL, e.what());
@@ -788,12 +721,7 @@ OrtStatusPtr BindKernelOutput(Ort::KernelContext& ctx,
       CASE_COPY_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8, int8_t)
       CASE_COPY_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8, uint8_t)
       CASE_COPY_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32, int32_t)
-#if NV_TENSORRT_MAJOR >= 10
       CASE_COPY_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, int64_t)
-#else
-      // The allocation buffer holds the int32 output data since TRT doesn't support int64. So, we need to cast the data (int32 -> int64) for ORT kernel output.
-//    CASE_CAST_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, int32_t, int64_t)
-#endif
         // The allocation buffer holds the float output data since TRT doesn't support double. So, we need to cast the data (float -> double) for ORT kernel output.
         //    CASE_CAST_TENSOR(ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE, float, double)
       default: {
@@ -857,25 +785,11 @@ bool TensorrtExecutionProvider::IsSubGraphFullySupported(const OrtGraph* graph, 
 }
 
 nvonnxparser::OnnxParserFlags TensorrtExecutionProvider::ComputeParserFlags() const {
-  nvonnxparser::OnnxParserFlags parser_flags = 0;
-  if (dla_enable_) {
-    // kNATIVE_INSTANCENORM is always enabled in DLA mode (no session-option toggle).
-    parser_flags |=
-        1U << static_cast<uint32_t>(nvonnxparser::OnnxParserFlag::kNATIVE_INSTANCENORM);
-#if (NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR >= 11) || NV_TENSORRT_MAJOR > 10
-    if (dla_enable_uint8_asymmetric_quantization_) {
-      parser_flags |= 1U << static_cast<uint32_t>(
-                          nvonnxparser::OnnxParserFlag::kENABLE_UINT8_AND_ASYMMETRIC_QUANTIZATION_DLA);
-    }
-#endif
-#if (NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR >= 16) || NV_TENSORRT_MAJOR > 10
-    if (dla_adjust_for_dla_) {
-      parser_flags |=
-          1U << static_cast<uint32_t>(nvonnxparser::OnnxParserFlag::kADJUST_FOR_DLA);
-    }
-#endif
-  }
-  return parser_flags;
+  // IxRT keeps OnnxParserFlag::kNATIVE_INSTANCENORM set unless setFlags replaces the mask.
+  // Returning 0 clears it. This SDK has no InstanceNormalization_TRT plugin, so the node
+  // is then left on CPU. Keep the native lowering.
+  return static_cast<nvonnxparser::OnnxParserFlags>(
+      1U << static_cast<uint32_t>(nvonnxparser::OnnxParserFlag::kNATIVE_INSTANCENORM));
 }
 
 SubGraphCollection_t TensorrtExecutionProvider::GetSupportedList(SubGraphCollection_t nodes_vector_input,
@@ -961,22 +875,14 @@ SubGraphCollection_t TensorrtExecutionProvider::GetSupportedList(SubGraphCollect
         SubGraphCollection_t parser_nodes_list;
         TensorrtLogger& trt_logger = GetTensorrtLogger(detailed_build_log_, logger_, &ort_api);
         auto trt_builder = GetBuilder(trt_logger);
+        // IxRT's ONNX parser calls INetworkLayer::setOutputType, which a strongly typed network rejects.
         auto network_flags = 0;
-#if defined(ORT_TENSORRT_STRONGLY_TYPED) || NV_TENSORRT_MAJOR >= 11
-        network_flags |= 0;
-#elif NV_TENSORRT_MAJOR > 8
-        network_flags |= (fp16_enable_ || int8_enable_ || bf16_enable_) ? 0 : 1U << static_cast<uint32_t>(nvinfer1::NetworkDefinitionCreationFlag::kSTRONGLY_TYPED);
-#else
-        network_flags |= 1U << static_cast<uint32_t>(nvinfer1::NetworkDefinitionCreationFlag::kEXPLICIT_BATCH);
-#endif
 
         auto trt_network = std::unique_ptr<nvinfer1::INetworkDefinition>(trt_builder->createNetworkV2(network_flags));
         auto trt_parser =
             tensorrt_ptr::unique_pointer<nvonnxparser::IParser>(nvonnxparser::createParser(*trt_network, trt_logger));
         trt_parser->setFlags(ComputeParserFlags());
         bool is_model_supported = false;
-
-#if (NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR > 1) || NV_TENSORRT_MAJOR > 10
         is_model_supported = trt_parser->supportsModelV2(string_buf.data(), string_buf.size(), model_path_);
 
         // Note: Calling getNbSubgraphs or getSubgraphNodes before calling supportsModelV2 results in undefined
@@ -994,9 +900,6 @@ SubGraphCollection_t TensorrtExecutionProvider::GetSupportedList(SubGraphCollect
           }
           parser_nodes_list.back().second = is_model_supported ? true : false;
         }
-#else
-        trt_parser->supportsModel(string_buf.data(), string_buf.size(), parser_nodes_list, model_path_);
-#endif  // (NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR > 1) || NV_TENSORRT_MAJOR > 10
 
         // Sort the nodes in priority-based topological order
         std::vector<Ort::ConstNode> sub_graph_topo_sorted_nodes;
@@ -1037,12 +940,6 @@ OrtStatus* ORT_API_CALL TensorrtExecutionProvider::GetDefaultMemoryDeviceImpl(
     const OrtEp* this_ptr, const OrtMemoryDevice** device) noexcept {
   const auto& ep = *static_cast<const TensorrtExecutionProvider*>(this_ptr);
   *device = nullptr;
-  if (ep.dla_enable_) {
-    // ORT must allocate DLA tensors from cudaMallocHost, not pageable CPU memory.
-    const auto* info = ep.factory_.GetMemoryInfoByOrdinal(ep.device_id_, false, true);
-    if (!info) return ep.ort_api.CreateStatus(ORT_EP_FAIL, "DLA memory device is not registered");
-    *device = ep.ep_api.MemoryInfo_GetMemoryDevice(info);
-  }
   return nullptr;
 }
 #endif
@@ -1413,14 +1310,8 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
 
   TensorrtLogger& trt_logger = GetTensorrtLogger(detailed_build_log_, logger_, &ort_api);
   auto trt_builder = GetBuilder(trt_logger);
+  // IxRT's ONNX parser calls INetworkLayer::setOutputType, which a strongly typed network rejects.
   auto network_flags = 0;
-#if defined(ORT_TENSORRT_STRONGLY_TYPED) || NV_TENSORRT_MAJOR >= 11
-  network_flags |= 0;
-#elif NV_TENSORRT_MAJOR > 8
-  network_flags |= (fp16_enable_ || int8_enable_ || bf16_enable_) ? 0 : 1U << static_cast<uint32_t>(nvinfer1::NetworkDefinitionCreationFlag::kSTRONGLY_TYPED);
-#else
-  network_flags |= 1U << static_cast<uint32_t>(nvinfer1::NetworkDefinitionCreationFlag::kEXPLICIT_BATCH);
-#endif
   auto trt_network = std::unique_ptr<nvinfer1::INetworkDefinition>(trt_builder->createNetworkV2(network_flags));
   auto trt_config = std::unique_ptr<nvinfer1::IBuilderConfig>(trt_builder->createBuilderConfig());
   auto trt_parser =
@@ -1441,13 +1332,6 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
   }
 
   // Force Pow + Reduce ops in layer norm to run in FP32 to avoid overflow.
-  // setPrecision/setOutputType are removed in TRT 11 (strongly-typed networks); fp16/bf16 are
-  // forced false there, so this block only applies pre-11.
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED) && NV_TENSORRT_MAJOR < 11
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
   if ((fp16_enable_ || bf16_enable_) && layer_norm_fp32_fallback_) {
     for (auto idx = 1; idx < trt_network->getNbLayers() - 1; ++idx) {
       auto layer = trt_network->getLayer(idx);
@@ -1466,10 +1350,6 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
       }
     }
   }
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-#endif  // NV_TENSORRT_MAJOR < 11
 
   int num_inputs = trt_network->getNbInputs();
   int num_outputs = trt_network->getNbOutputs();
@@ -1616,19 +1496,10 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
   }
 
   // Check platform availability for low precision.
-  // platformHasFastFp16 was removed in TRT 11; no #else needed because TRT 11's
-  // minimum GPU requirement (Volta, SM 7.0) exceeds the FP16 threshold (SM 5.3),
-  // so the check would always return true on any TRT 11-capable device.
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED) && NV_TENSORRT_MAJOR < 11
   if (fp16_enable_ || bf16_enable_) {
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
+
     if (!trt_builder->platformHasFastFp16()) {
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
+
       fp16_enable_ = false;
       bf16_enable_ = false;
       std::string message = "[TensorRT EP] ORT_TENSORRT_FP16_ENABLE or ORT_TENSORRT_BF16_ENABLE is set, but platform doesn't support fast native fp16/bf16";
@@ -1637,21 +1508,11 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
                                                       message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
     }
   }
-#endif
 
-  // platformHasFastInt8 was removed in TRT 11; no #else needed because TRT 11's
-  // minimum GPU requirement (Volta, SM 7.0) exceeds the INT8 threshold (SM 6.1),
-  // so the check would always return true on any TRT 11-capable device.
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED) && NV_TENSORRT_MAJOR < 11
   if (int8_enable_) {
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
+
     if (!trt_builder->platformHasFastInt8()) {
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
+
       int8_enable_ = false;
       std::string message = "[TensorRT EP] ORT_TENSORRT_INT8_ENABLE is set, but platform doesn't support fast native int8";
       Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
@@ -1659,18 +1520,15 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
                                                       message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
     }
   }
-#endif
 
   // Load INT8 calibration table
   std::unordered_map<std::string, float> dynamic_range_map;
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED)
   if (int8_enable_ && int8_calibration_cache_available_) {
     const std::string calibration_cache_path = GetCachePath(cache_path_, int8_calibration_cache_name_);
     if (!ReadDynamicRange(calibration_cache_path, int8_use_native_tensorrt_calibration_table_, dynamic_range_map)) {
       throw std::runtime_error("Failed to read INT8 calibration table " + calibration_cache_path);
     }
   }
-#endif
 
   const char* name = nullptr;
   RETURN_IF_ERROR(ort_api.Node_GetName(fused_node, &name));
@@ -1678,13 +1536,7 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
 
   // Set precision flags
   std::string trt_node_name_with_precision = fused_node_name;
-  // TRT 11 removed the standalone precision builder flags; networks are strongly-typed and the
-  // fp16/bf16/int8 enables are forced false at construction, so this block only applies pre-11.
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED) && NV_TENSORRT_MAJOR < 11
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
+
   if (fp16_enable_) {
     trt_config->setFlag(nvinfer1::BuilderFlag::kFP16);
     trt_node_name_with_precision += "_fp16";
@@ -1711,70 +1563,7 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
                                                     OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
                                                     message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
   }
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-#endif  // NV_TENSORRT_MAJOR < 11
-  // Set DLA
-  // TRT 11 removed the standalone precision flags (forced false at construction), so gate DLA on
-  // dla_enable_ rather than fp16/int8; pre-11 keeps the original FP16/INT8 gate.
-#if NV_TENSORRT_MAJOR >= 11
-  if (dla_enable_) {
-#else
-  if (fp16_enable_ || int8_enable_) {
-#endif
-    if (dla_enable_ && dla_core_ >= 0) {  // DLA can only run with FP16 and INT8
-      int number_of_dla_core = trt_builder->getNbDLACores();
-      if (number_of_dla_core <= 0 || dla_core_ >= number_of_dla_core) {
-        return ort_api.CreateStatus(ORT_INVALID_ARGUMENT, "Requested DLA core is not available");
-      } else {
-        std::string message = "[TensorRT EP] use DLA core " + std::to_string(dla_core_);
-        Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
-                                                        OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                        message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-        if (dla_gpu_fallback_enable_) {
-          trt_config->setFlag(nvinfer1::BuilderFlag::kGPU_FALLBACK);
-        }
-        trt_config->setDefaultDeviceType(nvinfer1::DeviceType::kDLA);
-        trt_config->setDLACore(dla_core_);
-#if NV_TENSORRT_MAJOR >= 11 && !defined(ORT_TENSORRT_STRONGLY_TYPED)
-        // Retain the DLA FP16 workaround for older TensorRT 11 builds only.
-        // TensorRT 11.4+ takes precision from the graph and removes this flag.
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
-        trt_config->setFlag(nvinfer1::BuilderFlag::kFP16);
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-#endif
-        trt_config->setMemoryPoolLimit(nvinfer1::MemoryPoolType::kDLA_GLOBAL_DRAM, dla_mem_pool_limit_);
-        trt_config->setMemoryPoolLimit(nvinfer1::MemoryPoolType::kDLA_LOCAL_DRAM, dla_mem_pool_limit_);
-        trt_node_name_with_precision += "_dlacore" + std::to_string(dla_core_);
-      }
-    }
-  }
 
-  // enable sparse weights
-  if (sparsity_enable_) {
-    trt_config->setFlag(nvinfer1::BuilderFlag::kSPARSE_WEIGHTS);
-    std::string message = "[TensorRT EP] Sparse weights are allowed";
-    Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
-                                                    OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                    message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-  }
-#if NV_TENSORRT_MAJOR == 8 && NV_TENSORRT_MINOR == 5
-  if (build_heuristics_enable_) {
-    trt_config->setFlag(nvinfer1::BuilderFlag::kENABLE_TACTIC_HEURISTIC);
-    std::string message = "[TensorRT EP] Builder heuristics are enabled." +
-                          std::string(" For TRT > 8.5, trt_build_heuristics_enable is deprecated, please set builder ") +
-                          std::string("optimization level as 2 to enable builder heuristics.");
-    Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
-                                                    OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-                                                    message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-  }
-#elif NV_TENSORRT_MAJOR == 8 && NV_TENSORRT_MINOR > 5 || NV_TENSORRT_MAJOR > 8
   // for TRT 8.6 onwards, heuristic-based tactic option is automatically enabled by setting builder optimization level 2
   if (build_heuristics_enable_) {
     if (builder_optimization_level_ == 2) {
@@ -1789,9 +1578,8 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
                                                       message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
     }
   }
-#endif
 
-#if NV_TENSORRT_MAJOR == 8 && NV_TENSORRT_MINOR > 5 || NV_TENSORRT_MAJOR > 8
+
   // switch optimizaion level
   if (builder_optimization_level_ != 3) {
     trt_config->setBuilderOptimizationLevel(builder_optimization_level_);
@@ -1801,31 +1589,17 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
                                                     message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
   }
 
-  // limit auxiliary streams
+  // Report the unsupported option when explicitly requested.
   if (auxiliary_streams_ >= 0) {
-    trt_config->setMaxAuxStreams(auxiliary_streams_);
-    std::string message = "[TensorRT EP] Auxiliary streams are se to " + auxiliary_streams_;
-    Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
-                                                    OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                    message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-  }
-#else
-  if (builder_optimization_level_ != 3) {
-    std::string message = "[TensorRT EP] Builder optimization level can only be used on TRT 8.6 onwards!";
+    const char* message = "[TensorRT EP] IxRT does not support auxiliary streams.";
     Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
                                                     OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-                                                    message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
+                                                    message, ORT_FILE, __LINE__, __FUNCTION__));
   }
-  if (auxiliary_streams_ >= 0) {
-    std::string message = "[TensorRT EP] Auxiliary streams can only be set on TRT 8.6 onwards!";
-    Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
-                                                    OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-                                                    message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-  }
-#endif
+
 
   if (weight_stripped_engine_enable_) {
-#if NV_TENSORRT_MAJOR >= 10
+
     trt_config->setFlag(nvinfer1::BuilderFlag::kSTRIP_PLAN);
     std::string message = "[TensorRT EP] STRIP_PLAN is enabled";
     Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
@@ -1836,23 +1610,7 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
     Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
                                                     OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
                                                     message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-#else
-    std::string message = "[TensorRT EP] weight-stripped engines can only be used on TRT 10.0 onwards!";
-    Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
-                                                    OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-                                                    message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-#endif
-  }
 
-  // limit used tactic sources
-  if (!tactic_sources_.empty()) {
-    nvinfer1::TacticSources tactics = trt_config->getTacticSources();
-    tactics |= GetTacticSourceFromString(tactic_sources_);
-    trt_config->setTacticSources(tactics);
-    std::string message = "[TensorRT EP] Tactic sources are limited using " + tactic_sources_;
-    Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
-                                                    OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                    message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
   }
 
   // Build TRT engine (if needed) and load TRT engine if:
@@ -1875,17 +1633,6 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
   }
 
   std::string cache_hw_compat = "_sm" + compute_capability_;
-#if NV_TENSORRT_MAJOR == 8 && NV_TENSORRT_MINOR > 5 || NV_TENSORRT_MAJOR > 8
-  // Enable hardware compatility mode if assigned
-  if (engine_cache_enable_ && engine_hw_compatible_) {
-    trt_config->setHardwareCompatibilityLevel(nvinfer1::HardwareCompatibilityLevel::kAMPERE_PLUS);
-    cache_hw_compat = "_sm80+";
-    std::string message = "[TensorRT EP] Hardware compatibility is enabled when loading and capturing engine cache.";
-    Ort::ThrowOnError(ep->ort_api.Logger_LogMessage(&ep->logger_,
-                                                    OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                    message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-  }
-#endif
 
   // Name the engine cache based on GPU compute capacity and reduce the chance of loading an incompatible cache
   // Note: Engine cache generated on a GPU with large memory might not be loadable on a GPU with smaller memory, even if
@@ -1978,26 +1725,13 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
           return ort_api.CreateStatus(ORT_EP_FAIL, err_msg.c_str());
         }
       } else {
-        // platformHasFastInt8 and setInt8Calibrator (implicit quantization) were removed in TRT 11.
-        // No #else needed: TRT 11's minimum GPU (Volta, SM 7.0) always has fast INT8 (SM 6.1+),
-        // and explicit quantization via SetDynamicRange is used instead of setInt8Calibrator.
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED) && NV_TENSORRT_MAJOR < 11
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
         // Set INT8 per tensor dynamic range
         if (int8_enable_ && trt_builder->platformHasFastInt8() && int8_calibration_cache_available_) {
-          trt_config->setInt8Calibrator(nullptr);
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
           if (!SetDynamicRange(*trt_network, dynamic_range_map)) {
             std::string err_msg = "TensorRT EP could not set INT8 dynamic range for fused node: " + fused_node_name;
             return ort_api.CreateStatus(ORT_EP_FAIL, err_msg.c_str());
           }
         }
-#endif
 
         // Load timing cache from file. Create a fresh cache if the file doesn't exist
         std::unique_ptr<nvinfer1::ITimingCache> timing_cache = nullptr;
@@ -2129,13 +1863,8 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
       // Reset the max_ctx_mem_size_ and context_memory_ since we don't have access to the allocator here.
       max_ctx_mem_size_ = 0;
       context_memory_ = nullptr;
-#if NV_TENSORRT_MAJOR < 10
-      trt_context =
-          std::unique_ptr<nvinfer1::IExecutionContext>(trt_engine->createExecutionContextWithoutDeviceMemory());
-#else
       trt_context = std::unique_ptr<nvinfer1::IExecutionContext>(
           trt_engine->createExecutionContext(nvinfer1::ExecutionContextAllocationStrategy::kUSER_MANAGED));
-#endif
     } else {
       trt_context = std::unique_ptr<nvinfer1::IExecutionContext>(trt_engine->createExecutionContext());
     }
@@ -2213,7 +1942,7 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
                                                            ep_context_embed_mode_,
                                                            compute_capability_hw_compat,
                                                            model_path_,
-                                                           getInferLibVersion(),
+                                                           NV_TENSORRT_VERSION,
                                                            ep_context_node));
   }
 
@@ -2230,11 +1959,6 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
 
   std::unique_ptr<TensorrtComputeState> compute_state = std::make_unique<TensorrtComputeState>();
 
-  // translate tactic sources string to nvinfer1::TacticSources
-  nvinfer1::TacticSources tactics = 0;
-  if (!tactic_sources_.empty()) {
-    tactics = GetTacticSourceFromString(tactic_sources_);
-  }
   *compute_state = {
       static_cast<uint32_t>(device_id_),
       fused_node_name,
@@ -2253,10 +1977,6 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
       fp16_enable_,
       int8_enable_,
       int8_calibration_cache_available_,
-      dla_enable_,
-      dla_core_,
-      dla_mem_pool_limit_,
-      dla_gpu_fallback_enable_,
       trt_node_name_with_precision,
       engine_cache_enable_,
       cache_path_,
@@ -2274,11 +1994,8 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromGraph(OrtEp* this
       force_timing_cache_match_,
       detailed_build_log_,
       build_heuristics_enable_,
-      sparsity_enable_,
       builder_optimization_level_,
       auxiliary_streams_,
-      !tactic_sources_.empty(),
-      tactics,
       cuda_graph_enable_,
       weight_stripped_engine_enable_,
       weight_stripped_engine_refit_,
@@ -2342,13 +2059,8 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromPrecompiledEngine
     // Reset the max_ctx_mem_size_ and context_memory_ since we don't have access to the allocator here.
     max_ctx_mem_size_ = 0;
     context_memory_ = nullptr;
-#if NV_TENSORRT_MAJOR < 10
-    trt_context =
-        std::unique_ptr<nvinfer1::IExecutionContext>(trt_engine->createExecutionContextWithoutDeviceMemory());
-#else
     trt_context = std::unique_ptr<nvinfer1::IExecutionContext>(
         trt_engine->createExecutionContext(nvinfer1::ExecutionContextAllocationStrategy::kUSER_MANAGED));
-#endif
   } else {
     trt_context = std::unique_ptr<nvinfer1::IExecutionContext>(trt_engine->createExecutionContext());
   }
@@ -2421,8 +2133,7 @@ OrtStatus* TensorrtExecutionProvider::CreateNodeComputeInfoFromPrecompiledEngine
       &max_ctx_mem_size_,
       &context_memory_,
       &tensorrt_mu_,
-      sync_stream_after_enqueue_,
-      dla_enable_};
+      sync_stream_after_enqueue_};
 
   ep->compute_states_for_ep_context_[fused_node_name] = std::move(compute_state);
 
@@ -2565,7 +2276,7 @@ OrtStatus* TensorrtExecutionProvider::RefitEngine(std::string onnx_model_filenam
                                                   nvinfer1::ICudaEngine* trt_engine,
                                                   bool serialize_refitted_engine,
                                                   bool detailed_build_log) {
-#if NV_TENSORRT_MAJOR >= 10
+
   bool refit_from_file = onnx_model_bytestream == nullptr && onnx_model_bytestream_size == 0;
   bool refit_with_external_data = onnx_external_data_bytestream != nullptr && onnx_external_data_bytestream_size != 0;
   bool refit_complete = false;
@@ -2588,7 +2299,7 @@ OrtStatus* TensorrtExecutionProvider::RefitEngine(std::string onnx_model_filenam
       if (path_check && IsRelativePathToParentPath(onnx_model_path.string())) {
         std::string err_msg =
             "The ONNX model path has '..'. For security purpose, it's not allowed to point outside the directory.";
-        return ort_api.CreateStatus(ORT_EP_FAIL, err_msg.c_str());
+  return ort_api.CreateStatus(ORT_EP_FAIL, err_msg.c_str());
       }
 
       if (!(std::filesystem::exists(onnx_model_path) && std::filesystem::is_regular_file(onnx_model_path))) {
@@ -2604,7 +2315,7 @@ OrtStatus* TensorrtExecutionProvider::RefitEngine(std::string onnx_model_filenam
   auto parser_refitter =
       std::unique_ptr<nvonnxparser::IParserRefitter>(nvonnxparser::createParserRefitter(*refitter, trt_logger));
 
-#if (NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR > 12) || NV_TENSORRT_MAJOR > 10
+#if 0  // The installed IxRT parser lacks the staged refit APIs.
   // New refit APIs
   if (refit_with_external_data) {
     // A valid model bytestream must be passed.
@@ -2730,14 +2441,11 @@ OrtStatus* TensorrtExecutionProvider::RefitEngine(std::string onnx_model_filenam
     refit_complete = true;
   }
 #else
-  // Refitting with external data is not supported prior to TensorRT 10.13. Log a warning in this case for the user.
   if (refit_with_external_data) {
-    message = "[TensorRT EP] Refitting with an onnx_external_data_bytestream is only supported on TensorRT versions >= 10.13! This parameter will be ignored for refitting, and the resulting refitted engine may be incorrect.";
-    Ort::ThrowOnError(ort_api.Logger_LogMessage(&logger_,
-                                                OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-                                                message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
+    return ort_api.CreateStatus(ORT_EP_FAIL, "This IxRT parser does not support refit with an external-data bytestream.");
   }
-#endif  // (NV_TENSORRT_MAJOR == 10 && NV_TENSORRT_MINOR > 12) || NV_TENSORRT_MAJOR > 10
+#endif
+
   // If new refit flow was not completed, then fallback to refit_from_file.
   if (!refit_complete) {
     if (refit_from_file) {
@@ -2785,10 +2493,7 @@ OrtStatus* TensorrtExecutionProvider::RefitEngine(std::string onnx_model_filenam
                                                 message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
   }
   return nullptr;
-#else
-  std::string err_msg = "TensorRT EP's IParserRefitter can only be used on TRT 10.0 onwards.";
-  return ort_api.CreateStatus(ORT_EP_FAIL, err_msg.c_str());
-#endif
+
 }
 
 TensorrtExecutionProvider::~TensorrtExecutionProvider() {
@@ -2915,29 +2620,12 @@ TensorrtExecutionProvider::TensorrtExecutionProvider(TensorrtExecutionProviderFa
     max_partition_iterations_ = info_.max_partition_iterations;
     min_subgraph_size_ = info_.min_subgraph_size;
     max_workspace_size_ = info_.max_workspace_size;
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED)
     fp16_enable_ = info_.fp16_enable;
     int8_enable_ = info_.int8_enable;
     bf16_enable_ = info_.bf16_enable;
     if (int8_enable_) {
       int8_calibration_cache_name_ = info_.int8_calibration_table_name;
       int8_use_native_tensorrt_calibration_table_ = info_.int8_use_native_calibration_table;
-    }
-#endif
-    if (info_.dla_enable) {  // TensorRT validates the model precision for DLA.
-      dla_enable_ = info_.dla_enable;
-      dla_core_ = info_.dla_core;
-      dla_mem_pool_limit_ = info_.dla_mem_pool_limit;
-      dla_gpu_fallback_enable_ = info_.dla_gpu_fallback_enable;
-      dla_enable_uint8_asymmetric_quantization_ = info_.dla_enable_uint8_asymmetric_quantization;
-      dla_adjust_for_dla_ = info_.dla_adjust_for_dla;
-    }
-    if (dla_enable_) {
-      // TensorRT loads its DLA compiler by filename later. Load the compiler
-      // and cuDLA runtime from beside the EP now, with Windows error details
-      // if either dependency cannot be loaded. These are no-ops on Linux.
-      EnsureDlaCompilerDependencyLoaded();
-      EnsureCuDlaDependencyLoaded();
     }
     dump_subgraphs_ = info_.dump_subgraphs;
     engine_cache_enable_ = info_.engine_cache_enable;
@@ -2972,13 +2660,10 @@ TensorrtExecutionProvider::TensorrtExecutionProvider(TensorrtExecutionProviderFa
     }
     force_sequential_engine_build_ = info_.force_sequential_engine_build;
     context_memory_sharing_enable_ = info_.context_memory_sharing_enable;
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED)
     if (fp16_enable_ || bf16_enable_) {
       layer_norm_fp32_fallback_ = info_.layer_norm_fp32_fallback;
     }
-#endif
     build_heuristics_enable_ = info_.build_heuristics_enable;
-    sparsity_enable_ = info_.sparsity_enable;
     builder_optimization_level_ = info_.builder_optimization_level;
     auxiliary_streams_ = info_.auxiliary_streams;
     tactic_sources_ = info_.tactic_sources;
@@ -2992,30 +2677,6 @@ TensorrtExecutionProvider::TensorrtExecutionProvider(TensorrtExecutionProviderFa
     // deprecate env provider option
   }
 
-  // Keep accepting legacy precision options for API compatibility. In a build
-  // against TensorRT 11.4+ they remain disabled, including for DLA; model tensor
-  // types and explicit quantization determine precision instead.
-#if defined(ORT_TENSORRT_STRONGLY_TYPED)
-  if (info_.fp16_enable || info_.bf16_enable || info_.int8_enable) {
-    const std::string message = "[TensorRT EP] Built with TensorRT " +
-        std::to_string(NV_TENSORRT_MAJOR) + "." + std::to_string(NV_TENSORRT_MINOR) + "." +
-        std::to_string(NV_TENSORRT_PATCH) + "." + std::to_string(NV_TENSORRT_BUILD) +
-        " (>= 11.4): trt_fp16_enable, trt_int8_enable, and trt_bf16_enable are disabled for this build and will be ignored. Precision must be expressed by the ONNX graph.";
-    Ort::ThrowOnError(ort_api.Logger_LogMessage(&logger_,
-                                                OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-                                                message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-  }
-#elif NV_TENSORRT_MAJOR >= 11
-  if (fp16_enable_ || bf16_enable_ || int8_enable_) {
-    std::string message = "[TensorRT EP] Compiled for TensorRT >= 11.0 - precision flags (BF16 / FP16 / INT8) have been removed and no longer have an effect. Strongly-typed will be used for all networks.";
-    Ort::ThrowOnError(ort_api.Logger_LogMessage(&logger_,
-                                                OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-                                                message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-    fp16_enable_ = false;
-    bf16_enable_ = false;
-    int8_enable_ = false;
-  }
-#endif
 
   // Validate setting
   if (max_partition_iterations_ <= 0) {
@@ -3039,14 +2700,6 @@ TensorrtExecutionProvider::TensorrtExecutionProvider(TensorrtExecutionProviderFa
                                                 message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
     max_workspace_size_ = 1 << 30;
   }
-  if (dla_core_ < 0) {
-    std::string message = "[TensorRT EP] TensorRT option trt_dla_core must be a non-negative integer value. Set it to 0";
-    Ort::ThrowOnError(ort_api.Logger_LogMessage(&logger_,
-                                                OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-                                                message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-    dla_core_ = 0;
-  }
-
   // If ep_context_file_path_ is provided as a directory, create it if it's not existed
   if (dump_ep_context_model_ && !ep_context_file_path_.empty() && std::filesystem::u8path(ep_context_file_path_).extension().empty() && !std::filesystem::is_directory(std::filesystem::u8path(ep_context_file_path_))) {
     if (!std::filesystem::create_directory(std::filesystem::u8path(ep_context_file_path_))) {
@@ -3074,7 +2727,6 @@ TensorrtExecutionProvider::TensorrtExecutionProvider(TensorrtExecutionProviderFa
 
   // Hardware compatibility: pre-check on environment
   if (engine_cache_enable_ && engine_hw_compatible_) {
-#if NV_TENSORRT_MAJOR == 8 && NV_TENSORRT_MINOR > 5 || NV_TENSORRT_MAJOR > 8
     if (std::stoi(compute_capability_) < 80) {
       std::string message = "Engine hardware compatibility cannot be enabled as GPU arch < 80. ";
       Ort::ThrowOnError(ort_api.Logger_LogMessage(&logger_,
@@ -3083,18 +2735,12 @@ TensorrtExecutionProvider::TensorrtExecutionProvider(TensorrtExecutionProviderFa
       engine_hw_compatible_ = false;
     } else if (std::stoi(compute_capability_) == 87) {
       std::string message = "Engine hardware compatibility cannot be enabled on Jetson Orin. ";
-      Ort::ThrowOnError(ort_api.Logger_LogMessage(&logger_,
-                                                  OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-                                                  message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-      engine_hw_compatible_ = false;
-    }
-#else
-    std::string message = "Engine hardware compatibility cannot be enabled as TRT < 8.6. ";
     Ort::ThrowOnError(ort_api.Logger_LogMessage(&logger_,
                                                 OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
                                                 message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
     engine_hw_compatible_ = false;
-#endif
+    }
+
   }
 
   if (engine_cache_enable_ || int8_enable_ || timing_cache_enable_) {
@@ -3124,11 +2770,9 @@ TensorrtExecutionProvider::TensorrtExecutionProvider(TensorrtExecutionProviderFa
     }
   }
 
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED)
   if (int8_enable_) {
     int8_calibration_cache_available_ = !int8_calibration_cache_name_.empty();
   }
-#endif
 
   /*
    * Parse explicit min/max/opt profile shapes from provider options.
@@ -3197,14 +2841,17 @@ TensorrtExecutionProvider::TensorrtExecutionProvider(TensorrtExecutionProviderFa
   // external stream:
   // If user provides "external" cuda stream, only this cuda stream will be used even if multiple threads are running InferenceSession.Run() concurrently.
   // So, no need to synchronize different streams after enqueueV3.
-  // DLA must complete before its tensor addresses are unregistered at run end.
-  if (!dla_enable_ && (cuda_graph_enable_ || external_stream_)) {
+  if (cuda_graph_enable_ || external_stream_) {
     sync_stream_after_enqueue_ = false;
   }
 
   {
+    // Match tensorrt_backend LoadPlan: register built-in IxRT plugins immediately
+    // after the runtime is created, before parsing or deserializing an engine.
     auto lock = GetApiLock();
-    runtime_ = std::unique_ptr<nvinfer1::IRuntime>(nvinfer1::createInferRuntime(GetTensorrtLogger(detailed_build_log_, logger_, &ort_api)));
+    TensorrtLogger& trt_logger = GetTensorrtLogger(detailed_build_log_, logger_, &ort_api);
+    runtime_ = std::unique_ptr<nvinfer1::IRuntime>(nvinfer1::createInferRuntime(trt_logger));
+    initLibNvInferPlugins(&trt_logger, "");
   }
 
   // EP Context setting
@@ -3322,7 +2969,7 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
   auto& dds_output_allocator_map = dds_output_allocator_maps[fused_node_name];
 
   // Get default OrtMemoryInfo from factory's device cache
-  const OrtMemoryInfo* mem_info = ep.factory_.GetMemoryInfoByOrdinal(device_id, /* is_pinned */ false, trt_state->dla_enable);
+  const OrtMemoryInfo* mem_info = ep.factory_.GetMemoryInfoByOrdinal(device_id, /* is_pinned */ false);
   if (mem_info == nullptr) {
     std::string err_msg = "TensorRT EP failed to get OrtMemoryInfo for device_id " + std::to_string(device_id) + " from provider factory.";
     return ep.ort_api.CreateStatus(ORT_EP_FAIL, err_msg.c_str());
@@ -3351,15 +2998,6 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
 
   // Enable hardware compatility mode if assigned
   std::string cache_hw_compat = "_sm" + compute_capability;
-#if NV_TENSORRT_MAJOR == 8 && NV_TENSORRT_MINOR > 5 || NV_TENSORRT_MAJOR > 8
-  if (engine_cache_enable && engine_hw_compatible) {
-    cache_hw_compat = "_sm80+";
-    std::string message = "[TensorRT EP] Hardware compatibility is enabled when loading and capturing engine cache.";
-    Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
-                                                   OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                   message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-  }
-#endif
 
   // Name the engine cache based on GPU compute capacity and reduce the chance of loading an incompatible cache
   // Note: Engine cache generated on a GPU with large memory might not be loadable on a GPU with smaller memory, even
@@ -3490,30 +3128,19 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
     // platformHasFastInt8 and setInt8Calibrator (implicit quantization) were removed in TRT 11.
     // No #else needed: TRT 11's minimum GPU (Volta, SM 7.0) always has fast INT8 (SM 6.1+),
     // and explicit quantization via SetDynamicRange is used instead of setInt8Calibrator.
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED) && NV_TENSORRT_MAJOR < 11
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
+
+
     // Set INT8 Per Tensor Dynamic range
     if (trt_state->int8_enable && trt_builder->platformHasFastInt8() && trt_state->int8_calibration_cache_available) {
-      trt_config->setInt8Calibrator(nullptr);
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
+      // trt_config->setInt8Calibrator(nullptr);
+
       if (!SetDynamicRange(*trt_state->network->get(), trt_state->dynamic_range_map)) {
         std::string err_msg = "TensorRT EP failed to set INT8 dynamic range.";
         return ep.ort_api.CreateStatus(ORT_EP_FAIL, err_msg.c_str());
       }
     }
-#endif
-    // Set precision flags. Removed in TRT 11 (strongly-typed networks); the enables are forced
-    // false at construction, so this only applies pre-11.
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED) && NV_TENSORRT_MAJOR < 11
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
+
+
     if (trt_state->int8_enable) {
       trt_config->setFlag(nvinfer1::BuilderFlag::kINT8);
       std::string message = "[TensorRT EP] INT8 mode is enabled";
@@ -3535,59 +3162,8 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
                                                      OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
                                                      message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
     }
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-#endif  // NV_TENSORRT_MAJOR < 11
-        // Set DLA (DLA can only run with FP16 or INT8)
-        // TRT 11 removed the standalone precision flags; gate DLA on dla_enable alone.
-#if NV_TENSORRT_MAJOR >= 11
-    if (trt_state->dla_enable) {
-#else
-    if ((trt_state->fp16_enable || trt_state->int8_enable) && trt_state->dla_enable) {
-#endif
-      std::string message = "[TensorRT EP] use DLA core " + std::to_string(trt_state->dla_core);
-      Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
-                                                     OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                     message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-      if (trt_state->dla_gpu_fallback_enable) {
-        trt_config->setFlag(nvinfer1::BuilderFlag::kGPU_FALLBACK);
-      }
-      trt_config->setDefaultDeviceType(nvinfer1::DeviceType::kDLA);
-      trt_config->setDLACore(trt_state->dla_core);
-#if NV_TENSORRT_MAJOR >= 11 && !defined(ORT_TENSORRT_STRONGLY_TYPED)
-      // Match the initial build: strongly typed builds do not set precision flags.
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
-      trt_config->setFlag(nvinfer1::BuilderFlag::kFP16);
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-#endif
-      trt_config->setMemoryPoolLimit(nvinfer1::MemoryPoolType::kDLA_GLOBAL_DRAM, trt_state->dla_mem_pool_limit);
-      trt_config->setMemoryPoolLimit(nvinfer1::MemoryPoolType::kDLA_LOCAL_DRAM, trt_state->dla_mem_pool_limit);
-    }
 
-    // enable sparse weights
-    if (trt_state->sparsity_enable) {
-      trt_config->setFlag(nvinfer1::BuilderFlag::kSPARSE_WEIGHTS);
-      std::string message = "[TensorRT EP] Sparse weights are allowed";
-      Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
-                                                     OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                     message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-    }
-#if NV_TENSORRT_MAJOR == 8 && NV_TENSORRT_MINOR == 5
-    // enable builder heuristics
-    if (trt_state->build_heuristics_enable) {
-      trt_config->setFlag(nvinfer1::BuilderFlag::kENABLE_TACTIC_HEURISTIC);
-      std::string message = "[TensorRT EP] Builder heuristics are enabled";
-      Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
-                                                     OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                     message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-    }
-#elif NV_TENSORRT_MAJOR == 8 && NV_TENSORRT_MINOR > 5 || NV_TENSORRT_MAJOR > 8
+
     // switch optimizaion level
     if (trt_state->builder_optimization_level != 3) {
       trt_config->setBuilderOptimizationLevel(trt_state->builder_optimization_level);
@@ -3597,30 +3173,16 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
                                                      message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
     }
 
-    // limit auxiliary streams
+    // Report the unsupported option when explicitly requested.
     if (trt_state->auxiliary_streams >= 0) {
-      trt_config->setMaxAuxStreams(trt_state->auxiliary_streams);
-      std::string message = "[TensorRT EP] Auxiliary streams are se to " + trt_state->auxiliary_streams;
+      const char* message = "[TensorRT EP] IxRT does not support auxiliary streams.";
       Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
-                                                     OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                     message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
+                                                     OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
+                                                     message, ORT_FILE, __LINE__, __FUNCTION__));
     }
-#else
-  if (trt_state->builder_optimization_level != 3) {
-    std::string message = "[TensorRT EP] Builder optimization level can only be used on TRT 8.6 onwards!";
-    Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
-                                                   OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                   message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-  }
-  if (trt_state->auxiliary_streams >= 0) {
-    std::string message = "[TensorRT EP] Auxiliary streams can only be set on TRT 8.6 onwards!";
-    Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
-                                                   OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                   message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-  }
-#endif
+
     if (weight_stripped_engine_enable) {
-#if NV_TENSORRT_MAJOR >= 10
+
       trt_config->setFlag(nvinfer1::BuilderFlag::kSTRIP_PLAN);
       std::string message = "[TensorRT EP] STRIP_PLAN is enabled";
       Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
@@ -3631,22 +3193,7 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
       Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
                                                      OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
                                                      message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-#else
-      std::string message = "[TensorRT EP] weight-stripped engines can only be used on TRT 10.0 onwards!";
-      Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
-                                                     OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-                                                     message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-#endif
-    }
-    // limit used tactic sources
-    if (trt_state->filter_tactic_sources) {
-      nvinfer1::TacticSources tactics = trt_config->getTacticSources();
-      tactics |= trt_state->tactic_sources;
-      trt_config->setTacticSources(tactics);
-      std::string message = "[TensorRT EP] Tactic sources are limited using bitmask " + tactics;
-      Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
-                                                     OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,
-                                                     message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
+
     }
 
     // Load timing cache from file. Create a fresh cache if the file doesn't exist
@@ -3668,16 +3215,6 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
       }
     }
 
-#if NV_TENSORRT_MAJOR == 8 && NV_TENSORRT_MINOR > 5 || NV_TENSORRT_MAJOR > 8
-    // Enable hardware compatility mode if assigned
-    if (trt_state->engine_hw_compatible) {
-      trt_config->setHardwareCompatibilityLevel(nvinfer1::HardwareCompatibilityLevel::kAMPERE_PLUS);
-      std::string message = "[TensorRT EP] Re-generate engine with hardware compatibility enabled.";
-      Ort::ThrowOnError(ep.ort_api.Logger_LogMessage(&ep.logger_,
-                                                     OrtLoggingLevel::ORT_LOGGING_LEVEL_INFO,
-                                                     message.c_str(), ORT_FILE, __LINE__, __FUNCTION__));
-    }
-#endif
 
     // Build engine
     std::unique_ptr<nvinfer1::IHostMemory> serialized_engine;
@@ -3793,14 +3330,9 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
 
   if (context_update) {
     if (trt_state->context_memory_sharing_enable) {
-#if NV_TENSORRT_MAJOR < 10
-      *(trt_state->context) = std::unique_ptr<nvinfer1::IExecutionContext>(
-          trt_state->engine->get()->createExecutionContextWithoutDeviceMemory());
-#else
       *(trt_state->context) =
           std::unique_ptr<nvinfer1::IExecutionContext>(trt_state->engine->get()->createExecutionContext(
               nvinfer1::ExecutionContextAllocationStrategy::kUSER_MANAGED));
-#endif
     } else {
       *(trt_state->context) =
           std::unique_ptr<nvinfer1::IExecutionContext>(trt_state->engine->get()->createExecutionContext());
@@ -3852,7 +3384,7 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
     const auto tensor_shapes = tensor_info.GetShape();
 
     auto status = BindContextInput(ctx, trt_engine, trt_context, input_name, input_index, shape_tensor_values,
-                                   shape_tensor_values_int64, scratch_buffers, alloc, stream, trt_state->dla_enable);
+                                   shape_tensor_values_int64, scratch_buffers, alloc, stream);
     if (status != nullptr) {
       return ep.ort_api.CreateStatus(ORT_EP_FAIL, "BindContextInput failed.");
     }
@@ -3885,7 +3417,7 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
     }
 
     auto status = BindContextOutput(ctx, trt_context, output_name, output_index, output_type, i, output_tensors,
-                                    output_dim_sizes, dds_output_allocator_map, scratch_buffers, alloc, buffers, trt_state->dla_enable);
+                                    output_dim_sizes, dds_output_allocator_map, scratch_buffers, alloc, buffers);
     if (status != nullptr) {
       return ep.ort_api.CreateStatus(ORT_EP_FAIL, "BindContextOutput failed.");
     }
@@ -3893,18 +3425,7 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
 
   // Set execution context memory
   if (trt_state->context_memory_sharing_enable) {
-#if NV_TENSORRT_MAJOR >= 11
-    size_t mem_size = trt_engine->getDeviceMemorySizeV2();
-#else
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
     size_t mem_size = trt_engine->getDeviceMemorySize();
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-#endif
     if (mem_size > *max_context_mem_size_ptr) {
       *max_context_mem_size_ptr = mem_size;
       *context_memory = MakeUniquePtrFromOrtAllocator<void>(alloc, *max_context_mem_size_ptr, true);
@@ -3972,15 +3493,6 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
       }
     } else {
       auto& output_tensor = output_tensors[i];
-#if NV_TENSORRT_MAJOR < 10
-      if (output_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64) {
-        auto output_tensor_ptr = output_tensor.GetTensorMutableData<int64_t>();
-        if (output_tensor_ptr != nullptr) {
-          cuda::Impl_Cast<int32_t, int64_t>(stream, reinterpret_cast<int32_t*>(buffers[output_name]), output_tensor_ptr,
-                                            output_dim_sizes[i]);
-        }
-      }
-#endif
       if (output_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE) {
         auto output_tensor_ptr = output_tensor.GetTensorMutableData<double>();
         if (output_tensor_ptr != nullptr) {
@@ -3988,18 +3500,6 @@ OrtStatus* TRTEpNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_ptr, void*
                                          output_dim_sizes[i]);
         }
       }
-    }
-  }
-
-  // Unregister DLA tensor addresses so cuDLA releases its cudlaMemRegister
-  // hold on ORT's pooled buffers before the allocator recycles the VA.
-  // setTensorAddress(nullptr) must precede any cudaFree on these pointers.
-  if (trt_state->dla_enable) {
-    for (size_t i = 0, end = output_binding_names.size(); i < end; ++i) {
-      trt_context->setTensorAddress(output_binding_names[i], nullptr);
-    }
-    for (size_t i = 0, end = input_binding_names.size(); i < end; ++i) {
-      trt_context->setTensorAddress(input_binding_names[i], nullptr);
     }
   }
 
@@ -4096,7 +3596,7 @@ OrtStatus* TRTEpEpContextNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_p
   std::unordered_map<std::string, std::vector<int64_t>> shape_tensor_values_int64;  // same as above but for int64 shape tensor input
 
   // Get default OrtMemoryInfo from factory's device cache
-  const OrtMemoryInfo* mem_info = ep.factory_.GetMemoryInfoByOrdinal(device_id, /* is_pinned */ false, trt_state->dla_enable);
+  const OrtMemoryInfo* mem_info = ep.factory_.GetMemoryInfoByOrdinal(device_id, /* is_pinned */ false);
   if (mem_info == nullptr) {
     std::string err_msg = "TensorRT EP failed to get OrtMemoryInfo for device_id " + std::to_string(device_id) + " from provider factory.";
     return ep.ort_api.CreateStatus(ORT_EP_FAIL, err_msg.c_str());
@@ -4150,7 +3650,7 @@ OrtStatus* TRTEpEpContextNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_p
     const auto tensor_shapes = tensor_info.GetShape();
 
     auto status = BindContextInput(ctx, trt_engine, trt_context, input_name, input_index, shape_tensor_values,
-                                   shape_tensor_values_int64, scratch_buffers, alloc, stream, trt_state->dla_enable);
+                                   shape_tensor_values_int64, scratch_buffers, alloc, stream);
     if (status != nullptr) {
       return ep.ort_api.CreateStatus(ORT_EP_FAIL, "BindContextInput failed.");
     }
@@ -4183,7 +3683,7 @@ OrtStatus* TRTEpEpContextNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_p
     }
 
     auto status = BindContextOutput(ctx, trt_context, output_name, output_index, output_type, i, output_tensors,
-                                    output_dim_sizes, dds_output_allocator_map, scratch_buffers, alloc, buffers, trt_state->dla_enable);
+                                    output_dim_sizes, dds_output_allocator_map, scratch_buffers, alloc, buffers);
     if (status != nullptr) {
       return ep.ort_api.CreateStatus(ORT_EP_FAIL, "BindContextOutput failed.");
     }
@@ -4191,18 +3691,7 @@ OrtStatus* TRTEpEpContextNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_p
 
   // Set execution context memory
   if (trt_state->context_memory_sharing_enable) {
-#if NV_TENSORRT_MAJOR >= 11
-    size_t mem_size = trt_engine->getDeviceMemorySizeV2();
-#else
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
     size_t mem_size = trt_engine->getDeviceMemorySize();
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
-#endif
     if (mem_size > *max_context_mem_size_ptr) {
       *max_context_mem_size_ptr = mem_size;
       *context_memory = MakeUniquePtrFromOrtAllocator<void>(alloc, *max_context_mem_size_ptr, true);
@@ -4270,15 +3759,6 @@ OrtStatus* TRTEpEpContextNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_p
       }
     } else {
       auto& output_tensor = output_tensors[i];
-#if NV_TENSORRT_MAJOR < 10
-      if (output_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64) {
-        auto output_tensor_ptr = output_tensor.GetTensorMutableData<int64_t>();
-        if (output_tensor_ptr != nullptr) {
-          cuda::Impl_Cast<int32_t, int64_t>(stream, reinterpret_cast<int32_t*>(buffers[output_name]), output_tensor_ptr,
-                                            output_dim_sizes[i]);
-        }
-      }
-#endif
       if (output_type == ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE) {
         auto output_tensor_ptr = output_tensor.GetTensorMutableData<double>();
         if (output_tensor_ptr != nullptr) {
@@ -4286,18 +3766,6 @@ OrtStatus* TRTEpEpContextNodeComputeInfo::ComputeImpl(OrtNodeComputeInfo* this_p
                                          output_dim_sizes[i]);
         }
       }
-    }
-  }
-
-  // Unregister DLA tensor addresses so cuDLA releases its cudlaMemRegister
-  // hold on ORT's pooled buffers before the allocator recycles the VA.
-  // setTensorAddress(nullptr) must precede any cudaFree on these pointers.
-  if (trt_state->dla_enable) {
-    for (size_t i = 0, end = output_binding_names.size(); i < end; ++i) {
-      trt_context->setTensorAddress(output_binding_names[i], nullptr);
-    }
-    for (size_t i = 0, end = input_binding_names.size(); i < end; ++i) {
-      trt_context->setTensorAddress(input_binding_names[i], nullptr);
     }
   }
 

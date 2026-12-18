@@ -8,16 +8,10 @@ module_dir = pathlib.Path(__file__).parent
 
 
 def get_library_path() -> str:
-    candidate_paths = [
-        module_dir / "onnxruntime_ep_tensorrt.dll",
-        module_dir / "onnxruntime_ep_tensorrt.so",
-    ]
-
-    paths = [p for p in candidate_paths if p.is_file()]
-
-    assert len(paths) == 1, "Did not find exactly one library path."
-
-    return str(paths[0])
+    path = module_dir / "libonnxruntime_ep_tensorrt.so"
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    return str(path)
 
 
 def get_ep_name() -> str:

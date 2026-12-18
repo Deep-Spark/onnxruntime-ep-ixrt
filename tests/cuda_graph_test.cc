@@ -1,3 +1,5 @@
+/* Modifications Copyright (c) 2026, Shanghai Iluvatar CoreX Semiconductor Co., Ltd. */
+/* This file has been modified from its original version. */
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 //
@@ -184,7 +186,8 @@ TEST_F(CudaGraphTest, BasicCudaGraph) {
   auto session = CreateSession(/*enable_cuda_graph=*/true);
 
   // Allocate input/output on CUDA device
-  Ort::MemoryInfo mem_info("Cuda", OrtAllocatorType::OrtDeviceAllocator, 0, OrtMemTypeDefault);
+  Ort::MemoryInfo mem_info("Cuda", OrtMemoryInfoDeviceType_GPU, 0x1e3e, 0,
+                           OrtDeviceMemoryType_DEFAULT, 0, OrtDeviceAllocator);
   Ort::Allocator allocator(session, mem_info);
 
   constexpr int64_t num_elements = 3 * 2;
@@ -293,7 +296,8 @@ TEST_F(CudaGraphTest, WithoutCudaGraph) {
 TEST_F(CudaGraphTest, MultipleReplays) {
   auto session = CreateSession(/*enable_cuda_graph=*/true);
 
-  Ort::MemoryInfo mem_info("Cuda", OrtAllocatorType::OrtDeviceAllocator, 0, OrtMemTypeDefault);
+  Ort::MemoryInfo mem_info("Cuda", OrtMemoryInfoDeviceType_GPU, 0x1e3e, 0,
+                           OrtDeviceMemoryType_DEFAULT, 0, OrtDeviceAllocator);
   Ort::Allocator allocator(session, mem_info);
 
   constexpr int64_t num_elements = 3 * 2;

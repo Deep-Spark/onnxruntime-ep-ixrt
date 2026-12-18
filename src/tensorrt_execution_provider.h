@@ -46,11 +46,7 @@ class TensorrtLogger : public nvinfer1::ILogger {
     if (severity <= verbosity_) {
       time_t rawtime = std::time(0);
       struct tm stm;
-#ifdef _MSC_VER
-      gmtime_s(&stm, &rawtime);
-#else
       gmtime_r(&rawtime, &stm);
-#endif
       char buf[256];
       strftime(&buf[0], 256,
                "%Y-%m-%d %H:%M:%S",
@@ -91,11 +87,7 @@ using unique_pointer = std::unique_ptr<T, std::default_delete<T>>;
 
 class OutputAllocator : public nvinfer1::IOutputAllocator {
  public:
-#if NV_TENSORRT_MAJOR >= 10
   void* reallocateOutputAsync(char const* tensorName, void* currentMemory, uint64_t size, uint64_t alignment, cudaStream_t stream) noexcept override;
-#else
-  void* reallocateOutput(char const* tensorName, void* currentMemory, uint64_t size, uint64_t alignment) noexcept override;
-#endif
   void notifyShape(char const* tensorName, nvinfer1::Dims const& dims) noexcept override;
 
   void* getBuffer() {
@@ -138,10 +130,6 @@ struct TensorrtComputeState {
   bool bf16_enable = false;
   bool int8_enable = false;
   bool int8_calibration_cache_available = false;
-  bool dla_enable = false;
-  int dla_core = 0;
-  size_t dla_mem_pool_limit = 4ULL << 30;
-  bool dla_gpu_fallback_enable = false;
   std::string trt_node_name_with_precision;
   bool engine_cache_enable = false;
   std::string engine_cache_path;
@@ -159,11 +147,8 @@ struct TensorrtComputeState {
   bool force_timing_cache = false;
   bool detailed_build_log = false;
   bool build_heuristics_enable = false;
-  bool sparsity_enable = false;
   int builder_optimization_level = 3;
   int auxiliary_streams = -1;
-  bool filter_tactic_sources = false;
-  nvinfer1::TacticSources tactic_sources;
   bool cuda_graph_enable = false;
   bool weight_stripped_engine_enable = false;
   bool weight_stripped_engine_refit = false;
@@ -192,7 +177,6 @@ struct TensorrtComputeStateForEPContext {
   AllocatorUniquePtr<void>* context_memory = nullptr;
   std::mutex* tensorrt_mu_ptr = nullptr;
   bool sync_stream_after_enqueue = true;
-  bool dla_enable = false;
 };
 
 using ShapeRangesMap = std::unordered_map<std::string, std::unordered_map<size_t, std::vector<std::vector<int64_t>>>>;
@@ -260,7 +244,6 @@ struct TensorrtExecutionProvider : public OrtEp, public ApiPtrs {
   */
   std::unique_lock<std::mutex> GetApiLock() const;
 
-  bool IsDlaEnabled() const noexcept { return dla_enable_; }
   int GetDeviceId() const noexcept { return device_id_; }
 
   std::unordered_map<std::string, std::string> trt_node_name_with_precision_;
@@ -350,12 +333,6 @@ struct TensorrtExecutionProvider : public OrtEp, public ApiPtrs {
   bool fp16_enable_ = false;
   bool int8_enable_ = false;
   bool bf16_enable_ = false;
-  bool dla_enable_ = false;
-  int dla_core_ = 0;
-  size_t dla_mem_pool_limit_ = 4ULL << 30;
-  bool dla_gpu_fallback_enable_ = false;
-  bool dla_enable_uint8_asymmetric_quantization_ = false;
-  bool dla_adjust_for_dla_ = false;
   bool force_sequential_engine_build_ = false;
   std::string int8_calibration_cache_name_;
   bool int8_calibration_cache_available_ = false;
@@ -370,7 +347,6 @@ struct TensorrtExecutionProvider : public OrtEp, public ApiPtrs {
   const void* onnx_external_data_bytestream_ = nullptr;
   size_t onnx_external_data_bytestream_size_ = 0;
   bool build_heuristics_enable_ = false;
-  bool sparsity_enable_ = false;
   int builder_optimization_level_ = 3;
   int auxiliary_streams_ = -1;
   std::string tactic_sources_;

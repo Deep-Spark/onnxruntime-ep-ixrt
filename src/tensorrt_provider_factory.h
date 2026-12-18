@@ -73,8 +73,11 @@ struct TensorrtExecutionProviderFactory : public OrtEpFactory, public ApiPtrs {
                                                         OrtCustomOpDomain** domains,
                                                         size_t num_domains) noexcept;
 
+#if ORT_API_VERSION >= 24
+  std::vector<OrtHardwareDevice*> virtual_devices_;
+#endif
   const std::string ep_name_;              // EP name
-  const std::string vendor_{"Nvidia"};     // EP vendor name
+  const std::string vendor_{"Iluvatar"};
   const std::string ep_version_{"0.1.0"};  // EP version
 
   const OrtApi& ort_api_;

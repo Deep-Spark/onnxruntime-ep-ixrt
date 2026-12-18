@@ -258,23 +258,13 @@ struct PriorityNodeCompare {
   }
 };
 
-#if !defined(ORT_TENSORRT_STRONGLY_TYPED) && NV_TENSORRT_MAJOR < 11
-// Legacy calibration ranges are used only by the pre-11 INT8 build paths.
-// TensorRT 11 strongly typed SDKs remove ITensor::setDynamicRange.
 bool SetDynamicRange(nvinfer1::INetworkDefinition& network, std::unordered_map<std::string, float>& dynamic_range_map) {
   // Set dynamic range for input tensors
   for (int i = 0; i < network.getNbInputs(); ++i) {
     const std::string tensor_name = network.getInput(i)->getName();
     auto dynamic_range_iter = dynamic_range_map.find(tensor_name);
     if (dynamic_range_iter != dynamic_range_map.end()) {
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
       if (!network.getInput(i)->setDynamicRange(-dynamic_range_iter->second, dynamic_range_iter->second)) {
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
         // LOGS_DEFAULT(ERROR) << "Failed to set dynamic range for network input " << tensor_name;
         return false;
       }
@@ -288,14 +278,7 @@ bool SetDynamicRange(nvinfer1::INetworkDefinition& network, std::unordered_map<s
       const std::string tensor_name = trt_layer->getOutput(j)->getName();
       auto dynamic_range_iter = dynamic_range_map.find(tensor_name);
       if (dynamic_range_iter != dynamic_range_map.end()) {
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
         if (!trt_layer->getOutput(j)->setDynamicRange(-dynamic_range_iter->second, dynamic_range_iter->second)) {
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
           // LOGS_DEFAULT(ERROR) << "Failed to set dynamic range for tensor " << tensor_name;
           return false;
         }
@@ -322,26 +305,17 @@ bool SetDynamicRange(nvinfer1::INetworkDefinition& network, std::unordered_map<s
             case nvinfer1::DataType::kINT32:
               weight = static_cast<const int32_t*>(trt_weights.values)[k];
               break;
-#if NV_TENSORRT_MAJOR >= 10
             case nvinfer1::DataType::kINT64:
               weight = static_cast<double>(static_cast<const int64_t*>(trt_weights.values)[k]);
               break;
-#endif  // NV_TENSORRT_MAJOR >= 10
             default:
               // LOGS_DEFAULT(ERROR) << "Found unsupported datatype for layer " << const_layer_name;
               return false;
           }
           max_weight = std::max(max_weight, std::abs(weight));
         }
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#endif
         if (!trt_layer->getOutput(j)->setDynamicRange(static_cast<float>(-max_weight),
                                                       static_cast<float>(max_weight))) {
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#endif
           // LOGS_DEFAULT(ERROR) << "Failed to set dynamic range for layer " << const_layer_name;
           return false;
         }
@@ -350,7 +324,6 @@ bool SetDynamicRange(nvinfer1::INetworkDefinition& network, std::unordered_map<s
   }
   return true;
 }
-#endif
 
 std::vector<std::string> SplitToStringVec(std::string const& s, char separator) {
   std::vector<std::string> splitted;
@@ -365,61 +338,6 @@ std::vector<std::string> SplitToStringVec(std::string const& s, char separator) 
   }
 
   return splitted;
-}
-
-nvinfer1::TacticSources GetTacticSourceFromString(std::string& tactic_string) {
-  nvinfer1::TacticSources disabledTactics = 0;
-  nvinfer1::TacticSources enabledTactics = 0;
-  std::vector<std::string> tacticList = SplitToStringVec(tactic_string, ',');
-  for (auto& t : tacticList) {
-    bool enable{false};
-    if (t.front() == '+') {
-      enable = true;
-    } else if (t.front() != '-') {
-      // LOGS_DEFAULT(WARNING) << "[TensorRT EP] Tactic source must be prefixed with + or - skipping: " << t;
-    }
-    t.erase(0, 1);
-
-    const auto toUpper = [](std::string& sourceName) {
-      std::transform(sourceName.begin(), sourceName.end(), sourceName.begin(),
-                     [](char c) { return gsl::narrow<char>(std::toupper(c)); });
-      return sourceName;
-    };
-
-    nvinfer1::TacticSource source{};
-    t = toUpper(t);
-    if (t == "CUBLAS") {
-      // LOGS_DEFAULT(WARNING) << "[TensorRT EP] Tactic kCUBLAS is deprecated in TensorRT 10.0";
-#if NV_TENSORRT_MAJOR < 10
-      source = nvinfer1::TacticSource::kCUBLAS;
-#endif
-    } else if (t == "CUBLASLT" || t == "CUBLAS_LT") {
-      // LOGS_DEFAULT(WARNING) << "[TensorRT EP] Tactic kCUBLAS_LT is deprecated in TensorRT 9.0";
-#if NV_TENSORRT_MAJOR < 9
-      source = nvinfer1::TacticSource::kCUBLAS_LT;
-#endif
-    } else if (t == "CUDNN") {
-      // LOGS_DEFAULT(WARNING) << "[TensorRT EP] Tactic kCUDNN is deprecated in TensorRT 10.0";
-#if NV_TENSORRT_MAJOR < 10
-      source = nvinfer1::TacticSource::kCUDNN;
-#endif
-    } else if (t == "EDGE_MASK_CONVOLUTIONS") {
-      source = nvinfer1::TacticSource::kEDGE_MASK_CONVOLUTIONS;
-    } else if (t == "JIT_CONVOLUTIONS") {
-      source = nvinfer1::TacticSource::kJIT_CONVOLUTIONS;
-    } else {
-      // LOGS_DEFAULT(WARNING) << "[TensorRT EP] Tactic source was not found with name: " << t;
-    }
-
-    uint32_t sourceBit = 1U << static_cast<uint32_t>(source);
-
-    if (enable) {
-      enabledTactics |= sourceBit;
-    } else {
-      disabledTactics |= sourceBit;
-    }
-  }
-  return enabledTactics & ~disabledTactics;
 }
 
 inline std::vector<char> loadTimingCacheFile(const std::string inFileName) {

@@ -1,14 +1,3 @@
-# usage:
-# mkdir build
-# cd build
-# cmake                                                             \
-#   -DCMAKE_BUILD_TYPE=Debug                                        \
-#   -DORT_HOME=/path/to/ort_package/onnxruntime-win-x64-gpu-1.23.0  \
-#   -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc                  \
-#   -DTENSORRT_HOME=/path/to/tensorrt/TensorRT-11.0.9               \
-#   -DTRT_MAJOR_VERSION=11                                          \
-#   -S .. -B .
-
 cmake_minimum_required(VERSION 3.25)
 cmake_policy(SET CMP0091 NEW) # Use CMAKE_MSVC_RUNTIME_LIBRARY
 cmake_policy(SET CMP0141 NEW) # Use CMAKE_MSVC_DEBUG_INFORMATION_FORMAT
@@ -25,18 +14,12 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE "RelWithDebInfo" CACHE STRING "Choose build configuration. [Debug | Release]" FORCE)
 endif()
 
-if(NOT CMAKE_CUDA_COMPILER)
-  message(FATAL_ERROR "Please specify CMAKE_CUDA_COMPILER, e.g. -DCMAKE_CUDA_COMPILER=/path/to/nvcc")
+if(NOT CUDA_HOME)
+  set(CUDA_HOME "$ENV{CUDA_HOME}")
 endif()
-
-if(NOT TENSORRT_HOME)
-  message(FATAL_ERROR "Please specify TENSORRT_HOME, e.g. -DTENSORRT_HOME=/path/to/trt/")
+if(NOT CUDA_HOME)
+  message(FATAL_ERROR "Please specify the CoreX SDK, e.g. -DCUDA_HOME=/usr/local/corex")
 endif()
-
-if(NOT TRT_MAJOR_VERSION)
-  set(TRT_MAJOR_VERSION 10)
-endif()
-message(STATUS "TRT major version: ${TRT_MAJOR_VERSION}")
 
 # Use the static MSVC runtime consistently across the EP and its dependencies.
 if(MSVC)
@@ -45,7 +28,6 @@ endif()
 
 option(onnxruntime_ep_tensorrt_INSTALL "Install onnxruntime_ep_tensorrt binaries and files" ON)
 option(onnxruntime_ep_tensorrt_OBJECT_CACHE "Enable object caching using either sccache/ccache" ON)
-set(CMAKE_CUDA_ARCHITECTURES "86" CACHE STRING "CUDA architectures to enable")
 
 if(onnxruntime_ep_tensorrt_OBJECT_CACHE)
   find_program(SCCACHE_PROGRAM sccache)
@@ -202,10 +184,12 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(flatbuffers)
 
 if(WIN32) # Windows
+  if(NOT TRT_MAJOR_VERSION)
+    set(TRT_MAJOR_VERSION 10)
+  endif()
   set(TRT_RUNTIME_DLL_NAME "nvinfer_${TRT_MAJOR_VERSION}.dll")
   set(TRT_PLUGIN_DLL_NAME "nvinfer_plugin_${TRT_MAJOR_VERSION}.dll")
   set(TRT_ONNX_PARSER_DLL_NAME "nvonnxparser_${TRT_MAJOR_VERSION}.dll")
-  set(TRT_DLA_COMPILER_DLL_NAME "nvdla_compiler.dll")
 
   set(TRT_LIBS
     "${TENSORRT_HOME}/lib/nvinfer_${TRT_MAJOR_VERSION}.lib"
@@ -218,7 +202,6 @@ if(WIN32) # Windows
     TRT_RUNTIME_DLL_NAME="${TRT_RUNTIME_DLL_NAME}"
     TRT_PLUGIN_DLL_NAME="${TRT_PLUGIN_DLL_NAME}"
     TRT_ONNX_PARSER_DLL_NAME="${TRT_ONNX_PARSER_DLL_NAME}"
-    TRT_DLA_COMPILER_DLL_NAME="${TRT_DLA_COMPILER_DLL_NAME}"
   )
 
   target_link_options(onnxruntime_ep_tensorrt PRIVATE
@@ -243,57 +226,13 @@ if(WIN32) # Windows
       "Expected DLLs under bin/, lib/, or the TensorRT root.")
   endif()
 
-  # cuDLA for Windows ARM64 is distributed in the DTK EP package rather than
-  # the CUDA toolkit or TensorRT SDK. Allow an explicit path and recognize the
-  # standard sibling layouts used by DTK drops.
-  set(CUDLA_DLL_PATH "" CACHE FILEPATH
-      "Path to the target-architecture cudla.dll to stage beside the EP")
-  if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64" OR
-     CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64" OR
-     CMAKE_EXE_LINKER_FLAGS MATCHES "[Aa][Rr][Mm]64")
-    if(CUDLA_DLL_PATH AND NOT EXISTS "${CUDLA_DLL_PATH}")
-      message(FATAL_ERROR "CUDLA_DLL_PATH does not exist: ${CUDLA_DLL_PATH}")
-    endif()
-
-    if(NOT CUDLA_DLL_PATH)
-      get_filename_component(_tensorrt_parent "${_tensorrt_home_cmake_path}" DIRECTORY)
-      get_filename_component(_tensorrt_grandparent "${_tensorrt_parent}" DIRECTORY)
-      find_file(_detected_cudla_dll
-        NAMES cudla.dll
-        HINTS
-          "${_tensorrt_home_cmake_path}/NV_TENSORRT_ARM64_EP_PACKAGE"
-          "${_tensorrt_parent}/NV_TENSORRT_ARM64_EP_PACKAGE"
-          "${_tensorrt_grandparent}/NV_TENSORRT_ARM64_EP_PACKAGE"
-        NO_DEFAULT_PATH
-      )
-      if(_detected_cudla_dll)
-        set(CUDLA_DLL_PATH "${_detected_cudla_dll}" CACHE FILEPATH
-            "Path to the target-architecture cudla.dll to stage beside the EP" FORCE)
-      endif()
-    endif()
-
-    if(CUDLA_DLL_PATH)
-      get_filename_component(CUDLA_DLL_NAME "${CUDLA_DLL_PATH}" NAME)
-      target_compile_definitions(onnxruntime_ep_tensorrt PRIVATE
-        CUDLA_DLL_NAME="${CUDLA_DLL_NAME}"
-      )
-      list(APPEND TRT_RUNTIME_DLLS "${CUDLA_DLL_PATH}")
-      list(REMOVE_DUPLICATES TRT_RUNTIME_DLLS)
-      message(STATUS "App-local cuDLA runtime: ${CUDLA_DLL_PATH}")
-    else()
-      message(WARNING
-        "cudla.dll was not found for the ARM64 target. Set CUDLA_DLL_PATH to "
-        "the cudla.dll from NV_TENSORRT_ARM64_EP_PACKAGE to run DLA without PATH.")
-    endif()
-  endif()
-
 else()
-  set(TRT_LIBS
-    "${TENSORRT_HOME}/libnvinfer.so.${TRT_MAJOR_VERSION}"
-    "${TENSORRT_HOME}/libnvinfer_plugin.so.${TRT_MAJOR_VERSION}"
-    "${TENSORRT_HOME}/libnvonnxparser.so.${TRT_MAJOR_VERSION}"
-  )
+  find_library(IXRT_LIBRARY NAMES ixrt HINTS "${CUDA_HOME}" PATH_SUFFIXES lib64 lib REQUIRED NO_DEFAULT_PATH)
+  find_library(IXRT_PLUGIN_LIBRARY NAMES ixrt_plugin HINTS "${CUDA_HOME}" PATH_SUFFIXES lib64 lib REQUIRED NO_DEFAULT_PATH)
+  find_library(IXRT_PARSER_LIBRARY NAMES ixrtonnxparser HINTS "${CUDA_HOME}" PATH_SUFFIXES lib64 lib REQUIRED NO_DEFAULT_PATH)
+  set(TRT_LIBS ${IXRT_LIBRARY} ${IXRT_PLUGIN_LIBRARY} ${IXRT_PARSER_LIBRARY})
   set(ORT_LIBS "${ORT_LIBRARY_DIR}/libonnxruntime.so")
+  target_link_libraries(onnxruntime_ep_tensorrt PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
 message(STATUS "ORT libs: ${ORT_LIBS}")
@@ -303,7 +242,7 @@ target_include_directories(onnxruntime_ep_tensorrt PRIVATE
   "$<BUILD_INTERFACE:${ORT_INCLUDE_DIR}>"
   "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>"
   "$<BUILD_INTERFACE:${CUDAToolkit_INCLUDE_DIRS}>"
-  "$<BUILD_INTERFACE:${TENSORRT_HOME}/include>"
+  "$<BUILD_INTERFACE:${CUDA_HOME}/include>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/onnxruntime_ep_tensorrt>"
 )
 
@@ -358,7 +297,6 @@ if(onnxruntime_ep_tensorrt_BUILD_TESTS)
   add_executable(trt_ep_tests
     tests/cuda_graph_test.cc
     tests/tensorrt_basic_test.cc
-    tests/tensorrt_dla_test.cc
     tests/tensorrt_ep_context_test.cc
   )
   target_compile_definitions(trt_ep_tests PRIVATE
@@ -426,7 +364,12 @@ if(onnxruntime_ep_tensorrt_INSTALL)
     install(FILES ${TRT_RUNTIME_DLLS} DESTINATION ${CMAKE_INSTALL_BINDIR})
   endif()
 
-  install(TARGETS onnxruntime_ep_tensorrt GSL flatbuffers EXPORT onnxruntime_ep_tensorrt_targets)
+  get_filename_component(IXRT_LIBRARY_DIR "${IXRT_LIBRARY}" DIRECTORY)
+  set_property(TARGET onnxruntime_ep_tensorrt APPEND PROPERTY INSTALL_RPATH "$ORIGIN")
+  install(TARGETS onnxruntime_ep_tensorrt EXPORT onnxruntime_ep_tensorrt_targets
+    LIBRARY DESTINATION "${IXRT_LIBRARY_DIR}" COMPONENT onnxruntime_ep_tensorrt_runtime
+  )
+  install(TARGETS GSL flatbuffers EXPORT onnxruntime_ep_tensorrt_targets)
   install(EXPORT onnxruntime_ep_tensorrt_targets
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/onnxruntime_ep_tensorrt"
     NAMESPACE onnxruntime_ep_tensorrt::

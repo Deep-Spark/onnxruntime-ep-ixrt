@@ -1,3 +1,5 @@
+/* Modifications Copyright (c) 2026, Shanghai Iluvatar CoreX Semiconductor Co., Ltd. */
+/* This file has been modified from its original version. */
 // Copyright (c) Microsoft Corporation. All rights reserved.
 // Licensed under the MIT License.
 
@@ -24,32 +26,19 @@ bool ORT_API_CALL TRTEpDataTransfer::CanCopyImpl(const OrtDataTransferImpl* this
   auto dst_vendor_id = impl.ep_api.MemoryDevice_GetVendorId(dst_memory_device);
 
   // Reject if GPU device is not NVIDIA
-  if ((src_type == OrtMemoryInfoDeviceType_GPU && src_vendor_id != kNvidiaVendorId) ||
-      (dst_type == OrtMemoryInfoDeviceType_GPU && dst_vendor_id != kNvidiaVendorId)) {
+  if ((src_type == OrtMemoryInfoDeviceType_GPU && src_vendor_id != kGpuVendorId) ||
+      (dst_type == OrtMemoryInfoDeviceType_GPU && dst_vendor_id != kGpuVendorId)) {
     return false;
   }
 
-  // DLA uses pinned host memory, identified by the NVIDIA NPU vendor and
-  // HOST_ACCESSIBLE memory type. Never claim transfers for foreign NPUs.
-  const bool src_is_dla = src_type == OrtMemoryInfoDeviceType_NPU;
-  const bool dst_is_dla = dst_type == OrtMemoryInfoDeviceType_NPU;
-  if ((src_is_dla && (src_vendor_id != kNvidiaNpuVendorId ||
-                     impl.ep_api.MemoryDevice_GetMemoryType(src_memory_device) != OrtDeviceMemoryType_HOST_ACCESSIBLE)) ||
-      (dst_is_dla && (dst_vendor_id != kNvidiaNpuVendorId ||
-                     impl.ep_api.MemoryDevice_GetMemoryType(dst_memory_device) != OrtDeviceMemoryType_HOST_ACCESSIBLE))) {
-    return false;
-  }
-
-  // A validated DLA endpoint does not make a foreign endpoint host-accessible.
   const bool src_supported = src_type == OrtMemoryInfoDeviceType_CPU ||
-                             src_type == OrtMemoryInfoDeviceType_GPU || src_is_dla;
+                             src_type == OrtMemoryInfoDeviceType_GPU;
   const bool dst_supported = dst_type == OrtMemoryInfoDeviceType_CPU ||
-                             dst_type == OrtMemoryInfoDeviceType_GPU || dst_is_dla;
+                             dst_type == OrtMemoryInfoDeviceType_GPU;
   if (!src_supported || !dst_supported) return false;
 
   // CPU-to-CPU copies are handled by ORT's CPU transfer implementation.
-  return src_type == OrtMemoryInfoDeviceType_GPU || dst_type == OrtMemoryInfoDeviceType_GPU ||
-         src_is_dla || dst_is_dla;
+  return src_type == OrtMemoryInfoDeviceType_GPU || dst_type == OrtMemoryInfoDeviceType_GPU;
 }
 
 // function to copy one or more tensors.
@@ -83,9 +72,6 @@ OrtStatus* ORT_API_CALL TRTEpDataTransfer::CopyTensorsImpl(OrtDataTransferImpl* 
     OrtMemoryInfoDeviceType src_device_type = impl.ep_api.MemoryDevice_GetDeviceType(src_device);
     OrtMemoryInfoDeviceType dst_device_type = impl.ep_api.MemoryDevice_GetDeviceType(dst_device);
     OrtDeviceMemoryType src_mem_type = impl.ep_api.MemoryDevice_GetMemoryType(src_device);
-    OrtDeviceMemoryType dst_mem_type = impl.ep_api.MemoryDevice_GetMemoryType(dst_device);
-    bool copy_involves_pinned_memory = src_mem_type == OrtDeviceMemoryType_HOST_ACCESSIBLE ||
-                                       dst_mem_type == OrtDeviceMemoryType_HOST_ACCESSIBLE;
 
     const void* src_data = nullptr;
     void* dst_data = nullptr;
@@ -118,10 +104,6 @@ OrtStatus* ORT_API_CALL TRTEpDataTransfer::CopyTensorsImpl(OrtDataTransferImpl* 
     } else if (src_device_type == OrtMemoryInfoDeviceType_GPU) {
       // GPU -> CPU, this is blocking
       CUDA_RETURN_IF_ERROR(cudaMemcpy(dst_data, src_data, bytes, cudaMemcpyDeviceToHost));
-    } else {
-      // CPU <-> DLA and DLA <-> DLA use pinned host memory and a host memcpy.
-      // ORT_ENFORCE(dst_data != src_data);
-      memcpy(dst_data, src_data, bytes);
     }
   }
 
